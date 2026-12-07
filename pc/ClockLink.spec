@@ -11,6 +11,7 @@ from PyInstaller.utils.win32.versioninfo import (
 pc = Path(SPECPATH)
 core = Path(os.environ["CLOCKLINK_RELEASE_CORE"])
 icon = Path(os.environ["CLOCKLINK_RELEASE_ICON"])
+firmware = Path(os.environ["CLOCKLINK_RELEASE_FIRMWARE"])
 pyside = Path(get_package_paths("PySide6")[1])
 version = runpy.run_path(str(pc / "clocklink_qt" / "__init__.py"))["VERSION"]
 version_parts = (*map(int, version.split(".")), 0)
@@ -40,6 +41,7 @@ a = Analysis(
         (str(pc / "clocklink" / "panel"), "clocklink/panel"),
         (str(pc / "clocklink_qt" / "help_assets"), "clocklink_qt/help_assets"),
         (str(pyside / "translations" / "qtbase_zh_CN.qm"), "PySide6/translations"),
+        (str(firmware), "firmware"),
     ],
 )
 pyz = PYZ(a.pure)

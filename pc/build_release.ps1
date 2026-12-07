@@ -2,7 +2,8 @@ param(
     [string]$Python = 'python',
     [string]$Cargo = 'cargo',
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build-desktop'),
-    [string]$CoreExecutable
+    [string]$CoreExecutable,
+    [string]$FirmwarePackage = (Join-Path $PSScriptRoot '../release/ClockLink-1.7.1.clkfw')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,6 +15,19 @@ if (Test-Path -LiteralPath $distribution) {
 
 & $Python -c 'import struct, sys; sys.exit(0 if sys.platform == "win32" and struct.calcsize("P") == 8 else 1)'
 if ($LASTEXITCODE -ne 0) { throw 'Windows x64 Python is required.' }
+
+$firmware = Get-Item -LiteralPath $FirmwarePackage
+$firmwareDirectory = Join-Path $desktopRoot 'firmware'
+New-Item -ItemType Directory -Path $firmwareDirectory -Force | Out-Null
+$bundledFirmware = Join-Path $firmwareDirectory 'ClockLink.clkfw'
+switch ($firmware.Extension) {
+    '.hex' {
+        & $Python (Join-Path $PSScriptRoot '../pack_app.py') $firmware.FullName -o $bundledFirmware
+        if ($LASTEXITCODE -ne 0) { throw 'Firmware export failed.' }
+    }
+    '.clkfw' { Copy-Item -LiteralPath $firmware.FullName -Destination $bundledFirmware -Force }
+    default { throw 'Select a ClockLink .clkfw package or a relocated APP .hex.' }
+}
 
 if (-not $CoreExecutable) {
     $crate = Join-Path $PSScriptRoot 'rust-core'
@@ -30,14 +44,17 @@ if ($LASTEXITCODE -ne 0) { throw 'Icon export failed.' }
 
 $previousCore = $env:CLOCKLINK_RELEASE_CORE
 $previousIcon = $env:CLOCKLINK_RELEASE_ICON
+$previousFirmware = $env:CLOCKLINK_RELEASE_FIRMWARE
 try {
     $env:CLOCKLINK_RELEASE_CORE = $core
     $env:CLOCKLINK_RELEASE_ICON = Join-Path $branding 'ClockLink.ico'
+    $env:CLOCKLINK_RELEASE_FIRMWARE = $bundledFirmware
     & $Python -m PyInstaller --distpath $desktopRoot --workpath (Join-Path $desktopRoot 'pyinstaller') (Join-Path $PSScriptRoot 'ClockLink.spec')
     if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
 } finally {
     $env:CLOCKLINK_RELEASE_CORE = $previousCore
     $env:CLOCKLINK_RELEASE_ICON = $previousIcon
+    $env:CLOCKLINK_RELEASE_FIRMWARE = $previousFirmware
 }
 
 Copy-Item -LiteralPath $extension -Destination (Join-Path $distribution 'Edge扩展') -Recurse

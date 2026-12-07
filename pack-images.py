@@ -53,6 +53,6 @@ assert read_hex(factory)==memory
 image=candidate.with_suffix(".bin").read_bytes()
 assert image!=initial.with_suffix(".bin").read_bytes() and len(image)<=57344
 checksum=zlib.crc32(image)
-(out/"ClockLink-1.7.clkfw").write_bytes(pack_firmware(image))
+(out/"ClockLink-1.7.1.clkfw").write_bytes(pack_firmware(image))
 print(f"Factory image SHA256 {sha256(factory.read_bytes()).hexdigest()}")
 print(f"Serial update package: {len(image)} bytes, CRC32={checksum:08X}")

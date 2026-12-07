@@ -14,6 +14,7 @@ from .dashboard_parts import AlarmCard, ClockCard, FaceCard, box, frame, picker,
 from .device_pages import DiagnosticsPage
 from .dialog import WorkbenchDialog
 from .help_page import HelpPage
+from .resources import bundled_firmware_path
 from .style import WorkbenchCombo, button, label
 from .temperature import TemperatureCard
 from .timetable import TodayCard, day_in_beijing
@@ -278,6 +279,9 @@ class MainWindow(ChromeWindow):
         actions = QHBoxLayout()
         self.test = button("板上试响 8 秒", lambda: self.control("test"), primary=True)
         actions.addWidget(self.test)
+        self.firmware_upgrade = button("固件升级", self.upgrade_bundled_firmware)
+        self.firmware_upgrade.setToolTip("将上位机内置固件安装到已连接的 ClockLink 设备")
+        actions.addWidget(self.firmware_upgrade)
         actions.addWidget(button("串口联调", self.open_diagnostics))
         actions.addStretch()
         layout.addLayout(actions)
@@ -370,6 +374,9 @@ class MainWindow(ChromeWindow):
         self.connect_button.setEnabled(ready and not self.connecting and not self.day_writing
                                        and self.firmware_dialog is None
                                        and bool(connected or self.port_box.currentData()))
+        can_upgrade = self.firmware_available()
+        self.firmware_upgrade.setEnabled(can_upgrade)
+        self.diagnostics.upgrade.setEnabled(can_upgrade)
         self.port_box.setVisible(not connected)
         self.scan.setVisible(not connected)
         self.scan.setEnabled(ready and not self.connecting)
@@ -421,8 +428,6 @@ class MainWindow(ChromeWindow):
         self.temperature.set_state(state, weather)
         self.courses.set_board(state)
         self.diagnostics.send.setEnabled(bool(state))
-        self.diagnostics.upgrade.setEnabled(bool(state and not state["simulated"] and
-                                                  state["info"].get("IAP") == "1") and self.firmware_dialog is None)
         capable = bool(state and state["info"].get("CTL") == "1")
         self.flash.setEnabled(capable)
         self.format.setEnabled(capable)
@@ -459,12 +464,36 @@ class MainWindow(ChromeWindow):
     def open_diagnostics(self):
         self.diagnostics_popup.present()
 
+    def firmware_available(self):
+        return bool(self.backend.available and self.board and not self.board["simulated"] and
+                    self.board["info"].get("IAP") == "1" and not (self.courses.writing or
+                    self.day_writing or self.connecting or self.firmware_dialog))
+
+    def upgrade_bundled_firmware(self):
+        path = bundled_firmware_path()
+        if not path.is_file():
+            QMessageBox.warning(self, "固件升级", "找不到内置固件。请重新解压完整的上位机发布包。")
+            return
+        self.start_firmware(str(path), "安装上位机内置固件？")
+
     def choose_firmware(self):
-        if (not self.board or self.board["simulated"] or self.board["info"].get("IAP") != "1" or
-                self.courses.writing or self.day_writing or self.connecting or self.firmware_dialog):
+        if not self.firmware_available():
             return
         path, _ = QFileDialog.getOpenFileName(self, "选择 ClockLink 固件包", "", "ClockLink 固件包 (*.clkfw)")
-        if not path or QMessageBox.question(self, "固件升级", "开始写入所选固件？传输时请保持 USB 供电。") != QMessageBox.StandardButton.Yes:
+        if path:
+            self.start_firmware(path, "安装所选固件？")
+
+    def start_firmware(self, path, prompt):
+        if not self.firmware_available():
+            return
+        port = self.board["port"]
+        version = self.board["info"].get("FW", "—")
+        if QMessageBox.question(self, "固件升级",
+                                f"{prompt}\n设备 {port} · 当前固件 {version}\n升级时请保持 USB 数据线连接。",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        if not self.firmware_available() or self.board["port"] != port:
             return
         dialog = QProgressDialog("正在传输固件…", "", 0, 0, self)
         dialog.setWindowTitle("ClockLink 固件升级")
@@ -475,7 +504,6 @@ class MainWindow(ChromeWindow):
         dialog.setAutoReset(False)
         dialog.setMinimumDuration(0)
         self.firmware_dialog = dialog
-        self.diagnostics.upgrade.setEnabled(False)
         self.update_connection()
         dialog.show()
 
@@ -484,8 +512,6 @@ class MainWindow(ChromeWindow):
             dialog.hide()
             dialog.deleteLater()
             self.update_connection()
-            self.diagnostics.upgrade.setEnabled(bool(self.board and not self.board["simulated"] and
-                                                      self.board["info"].get("IAP") == "1"))
             text = f"固件升级完成 · {result['version']}" if ok else str(result)
             self.report(text)
             if ok:
@@ -529,6 +555,9 @@ class MainWindow(ChromeWindow):
         self.report("今日课表已写入并回读，OLED 已切到课表页。" if ok else f"课表已保存。切换页面失败 · {result}")
 
     def closeEvent(self, event: QCloseEvent):
+        if self.firmware_dialog:
+            event.ignore()
+            return
         if self.courses.writing or self.day_writing:
             self.statusBar().showMessage("课表正在写入，请等板卡回读完成。", 3000)
             event.ignore()

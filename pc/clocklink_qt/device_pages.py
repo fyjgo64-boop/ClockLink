@@ -16,7 +16,7 @@ class DiagnosticsPage(QWidget):
         toolbar = QHBoxLayout()
         self.send = button("发送查询", self.send_query, primary=True)
         self.send.setEnabled(False)
-        self.upgrade = button("固件升级", on_upgrade)
+        self.upgrade = button("选择固件包…", on_upgrade)
         self.upgrade.setEnabled(False)
         self.query = QComboBox()
         self.query.setAccessibleName("串口诊断命令")

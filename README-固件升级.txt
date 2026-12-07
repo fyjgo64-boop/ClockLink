@@ -1,11 +1,15 @@
-﻿ClockLink Bootloader 与 1.7 固件
+﻿ClockLink 1.7.1 固件和上位机源码
 
-日常升级在 Windows 上位机的「联调记录 → 固件升级」中选择 ClockLink-1.7.clkfw，使用现有 Type‑C 数据线。安装后的新应用自检并提交确认。两次看门狗试启动均未确认时，Bootloader 恢复之前保存在 W25Q16 的应用。
+客户用 Type-C 连接已预装 ClockLink Bootloader 的设备，打开新版上位机的「设置 → 固件升级」。上位机安装内置固件，显示设备重启后的确认结果。
 
-出厂或迁移首装使用 release/ClockLink-Factory.hex，经板载 SWD 写入 STM32F103C8T6 片内 Flash。Bootloader 入口在 0x08000000，APP 入口在 0x08002000。首次迁移前回读确认 W25Q16 的 0x154000–0x175FFF 可用于升级，并备份原片内 Flash。
+交付方通过板载 SWD 烧录 release/ClockLink-Factory.hex 来完成首次预装。Bootloader 从 0x08000000 启动，APP 链接到 0x08002000。应用自检成功后确认，连续两次看门狗试启动均未确认时，Bootloader 从 W25Q16 恢复先前应用。
 
-W25Q16 以 0x154000 为资源写入上限，固件暂存、旧应用备份及升级状态在 0x154000–0x175FFF，已有课表继续使用 0x176000–0x1FFFFF。
+应用暂存、备份及升级状态占用 W25Q16 的 0x154000–0x175FFF。课表分区是 0x176000–0x1FFFFF。
 
-开发时可在 device/MDK-ARM 打开 ClockLink-StdPeriph.uvprojx 编译应用。完整构建运行 build-device.ps1，ARM Compiler 5 的 bin 目录可通过 -ArmCompilerBin 指定。上位机源码在 pc。
+开发时在 device/MDK-ARM 打开 ClockLink-StdPeriph.uvprojx，按 F7 生成 APP HEX。可拖放到 Export-clkfw.cmd 导出同名固件包。build-device.ps1 构建完整固件，可用 -ArmCompilerBin 指定 ARM Compiler 5 的 bin 目录。
 
-Keil 生成 device/MDK-ARM/StdPeriph/ClockLink-STM32.hex 后，把该文件拖到 Export-clkfw.cmd 上。导出工具使用 Python 3.8 或更新版本，在 HEX 同目录生成 ClockLink-STM32.clkfw。
+发布新版 Windows 上位机时，可在工程根目录运行下面的命令。构建脚本会将 APP HEX 转换成固件包并放入上位机的运行库目录。
+
+.\pc\build_release.ps1 -FirmwarePackage .\device\MDK-ARM\StdPeriph\ClockLink-STM32.hex
+
+构建上位机依赖 pc/requirements-release.txt 中的 Python 包及 Rust 工具链，也可用 -CoreExecutable 指定预编译的 Windows x64 Rust 核心。

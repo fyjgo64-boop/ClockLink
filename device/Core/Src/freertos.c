@@ -123,6 +123,7 @@ void StartRtcTask(void *argument)
   DS1302_Init();
   AppLocal_RestoreSettings();
   xTaskNotifyGive((TaskHandle_t)SettingsTaskHandle);
+  const TickType_t sample_ticks = pdMS_TO_TICKS(RTC_SAMPLE_MS);
   TickType_t last_wake = xTaskGetTickCount();
   uint8_t failed_reads = 0u;
 
@@ -159,7 +160,10 @@ void StartRtcTask(void *argument)
       xTaskNotifyGive((TaskHandle_t)LocalTaskHandle);
       xTaskNotifyGive((TaskHandle_t)DisplayTaskHandle);
     }
-    vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(RTC_SAMPLE_MS));
+    TickType_t now = xTaskGetTickCount();
+    /* Skip missed polls so a delayed RTC task lets the other tasks run. */
+    if ((TickType_t)(now - last_wake) >= sample_ticks) last_wake = now;
+    vTaskDelayUntil(&last_wake, sample_ticks);
   }
 }
 

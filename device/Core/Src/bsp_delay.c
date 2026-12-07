@@ -23,6 +23,15 @@ typedef struct {
 
 static uint8_t s_ok = 0;
 
+static inline void keep_cycle_counter_running(void)
+{
+    /* Debugger detach can clear TRCENA or disable the cycle counter. */
+    if (!(CoreDebug->DEMCR & CoreDebug_DEMCR_TRCENA_Msk))
+        CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    if (!(DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk))
+        DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+}
+
 void BSP_DelayInit(void)
 {
     if (s_ok) return;
@@ -43,8 +52,10 @@ void BSP_DelayUs(uint32_t us)
     }
 
     {
-        uint32_t start = DWT->CYCCNT;
         uint32_t ticks = us * (SystemCoreClock / 1000000U);
-        while ((DWT->CYCCNT - start) < ticks) { }
+        keep_cycle_counter_running();
+        uint32_t start = DWT->CYCCNT;
+        while ((DWT->CYCCNT - start) < ticks)
+            keep_cycle_counter_running();
     }
 }

@@ -15,9 +15,9 @@
 #include "fw_update.h"
 
 #ifdef FW_FACTORY_IMAGE
-#define FW_VERSION "1.7-factory"
+#define FW_VERSION "1.7.1-factory"
 #else
-#define FW_VERSION "1.7"
+#define FW_VERSION "1.7.1"
 #endif
 
 #define RX_MASK 255u

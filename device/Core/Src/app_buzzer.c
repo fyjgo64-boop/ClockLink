@@ -55,7 +55,8 @@ static const struct {
     uint16_t gap_us;
     uint16_t drive_us;
 } CLICK_PULSES[] = {
-    {   1u, 156u }, { 290u, 120u }, { 540u, 84u }, { 920u, 48u },
+    /* Start at ~4 kHz and taper the pulse width to give the click a short decay. */
+    { 1u, 156u }, { 94u, 96u }, { 154u, 52u },
 };
 #define CLICK_PULSE_COUNT (sizeof(CLICK_PULSES) / sizeof(CLICK_PULSES[0]))
 

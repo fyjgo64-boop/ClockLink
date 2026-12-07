@@ -14,3 +14,10 @@ def extension_directory():
     if getattr(sys, "frozen", False):
         return runtime / "Edge扩展"
     return resources / "ysu-course-extension"
+
+
+def bundled_firmware_path():
+    resources, _runtime = desktop_paths()
+    if getattr(sys, "frozen", False):
+        return resources / "firmware" / "ClockLink.clkfw"
+    return resources.parent / "release" / "ClockLink-1.7.1.clkfw"
