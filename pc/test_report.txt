@@ -1,0 +1,59 @@
+test_demo_mode_renders (test_gui_smoke.GuiSmokeTest.test_demo_mode_renders) ... ok
+test_original_device_reappears_on_new_port (test_panel_session.PortSelectionTests.test_original_device_reappears_on_new_port) ... ok
+test_unique_board_only (test_panel_session.PortSelectionTests.test_unique_board_only) ... ok
+test_control_readbacks_and_manual_led_restore (test_panel_session.SerialSessionTests.test_control_readbacks_and_manual_led_restore) ... skipped '需要 Unix 伪终端和 pyserial'
+test_face_controls_read_back_over_virtual_serial (test_panel_session.SerialSessionTests.test_face_controls_read_back_over_virtual_serial) ... skipped '需要 Unix 伪终端和 pyserial'
+test_legacy_firmware_hides_enhanced_actions_but_accepts_led (test_panel_session.SerialSessionTests.test_legacy_firmware_hides_enhanced_actions_but_accepts_led) ... skipped '需要 Unix 伪终端和 pyserial'
+test_no_ack_blocks_mutation_and_reconnects_to_original_board (test_panel_session.SerialSessionTests.test_no_ack_blocks_mutation_and_reconnects_to_original_board) ... skipped '需要 Unix 伪终端和 pyserial'
+test_operations_and_csv (test_panel_session.SerialSessionTests.test_operations_and_csv) ... skipped '需要 Unix 伪终端和 pyserial'
+test_silent_open_is_not_online (test_panel_session.SerialSessionTests.test_silent_open_is_not_online) ... skipped '需要 Unix 伪终端和 pyserial'
+test_alarm (test_protocol.TestAlarmFrame.test_alarm) ... ok
+test_alarm_bad (test_protocol.TestAlarmFrame.test_alarm_bad) ... ok
+test_alarm_off (test_protocol.TestAlarmFrame.test_alarm_off) ... ok
+test_cr_only (test_protocol.TestAssembler.test_cr_only) ... ok
+test_crlf_no_empty_line (test_protocol.TestAssembler.test_crlf_no_empty_line) ... ok
+test_non_ascii_replaced (test_protocol.TestAssembler.test_non_ascii_replaced) ... ok
+test_overflow_drops_whole_line (test_protocol.TestAssembler.test_overflow_drops_whole_line) ... ok
+test_partial_chunks (test_protocol.TestAssembler.test_partial_chunks) ... ok
+test_command_newline (test_protocol.TestCommands.test_command_newline) ... ok
+test_command_too_long (test_protocol.TestCommands.test_command_too_long) ... ok
+test_settime_bad_format (test_protocol.TestCommands.test_settime_bad_format) ... ok
+test_settime_leap (test_protocol.TestCommands.test_settime_leap) ... ok
+test_settime_roundtrip (test_protocol.TestCommands.test_settime_roundtrip) ... ok
+test_rejects_invalid_status (test_protocol.TestControlStatus.test_rejects_invalid_status) ... ok
+test_status_with_active_test (test_protocol.TestControlStatus.test_status_with_active_test) ... ok
+test_bad_calendar (test_protocol.TestDataFrame.test_bad_calendar) ... ok
+test_bad_field_count (test_protocol.TestDataFrame.test_bad_field_count) ... ok
+test_bad_flags (test_protocol.TestDataFrame.test_bad_flags) ... ok
+test_bad_year (test_protocol.TestDataFrame.test_bad_year) ... ok
+test_extra_spaces (test_protocol.TestDataFrame.test_extra_spaces) ... ok
+test_invalid_temperature_still_parses_but_none (test_protocol.TestDataFrame.test_invalid_temperature_still_parses_but_none) ... ok
+test_leap_year_ok (test_protocol.TestDataFrame.test_leap_year_ok) ... ok
+test_negative_temperature (test_protocol.TestDataFrame.test_negative_temperature) ... ok
+test_temp_out_of_range (test_protocol.TestDataFrame.test_temp_out_of_range) ... ok
+test_valid_frame (test_protocol.TestDataFrame.test_valid_frame) ... ok
+test_err (test_protocol.TestOtherFrames.test_err) ... ok
+test_info (test_protocol.TestOtherFrames.test_info) ... ok
+test_info_without_pairs_rejected (test_protocol.TestOtherFrames.test_info_without_pairs_rejected) ... ok
+test_ok_pong (test_protocol.TestOtherFrames.test_ok_pong) ... ok
+test_unknown (test_protocol.TestOtherFrames.test_unknown) ... ok
+test_weather (test_protocol.TestWeatherCommand.test_weather) ... ok
+test_weather_bad (test_protocol.TestWeatherCommand.test_weather_bad) ... ok
+test_alarm_commands (test_simulator.SimulatorCase.test_alarm_commands) ... ok
+test_bad_settime (test_simulator.SimulatorCase.test_bad_settime) ... ok
+test_get_sample (test_simulator.SimulatorCase.test_get_sample) ... ok
+test_led (test_simulator.SimulatorCase.test_led) ... ok
+test_ping (test_simulator.SimulatorCase.test_ping) ... ok
+test_settime_applied (test_simulator.SimulatorCase.test_settime_applied) ... ok
+test_stream (test_simulator.SimulatorCase.test_stream) ... ok
+test_unknown_command (test_simulator.SimulatorCase.test_unknown_command) ... ok
+test_weather_commands (test_simulator.SimulatorCase.test_weather_commands) ... ok
+test_bad_humidity (test_weather.WeatherParseTest.test_bad_humidity) ... ok
+test_condition_mapping (test_weather.WeatherParseTest.test_condition_mapping) ... ok
+test_parse (test_weather.WeatherParseTest.test_parse) ... ok
+test_simulated_faces_and_old_weather_command (test_weather.WeatherParseTest.test_simulated_faces_and_old_weather_command) ... ok
+
+----------------------------------------------------------------------
+Ran 54 tests in 5.708s
+
+OK (skipped=6)

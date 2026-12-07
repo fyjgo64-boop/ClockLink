@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="clocklink-token" content="__CLOCKLINK_TOKEN__">
+  <meta name="theme-color" content="#070c15">
+  <title>ClockLink · 电子钟仪表台</title>
+  <link rel="stylesheet" href="/panel.css?v=star-2">
+  <script src="/oled-art.js" defer></script>
+  <script src="/oled-fonts.js" defer></script>
+  <script src="/alarm-tones.js" defer></script>
+  <script src="/oled-cn.js" defer></script>
+  <script src="/oled-preview.js" defer></script>
+  <script src="/panel.js?v=oled-cn" defer></script>
+  <script src="/courses.js" defer></script>
+</head>
+<body>
+<canvas id="starfield" aria-hidden="true"></canvas>
+<header class="topbar">
+  <div class="shell top-inner">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i></span><strong>ClockLink</strong><span class="brand-sub">设备工作台</span></div>
+    <div class="top-actions"><button id="mobile-share" class="button secondary" type="button">✧ 手机扫码</button><button id="demo" class="button ghost">打开模拟演示</button><button id="quit" class="button ghost quiet">退出</button></div>
+  </div>
+</header>
+
+<main class="shell">
+  <div class="page-heading">
+    <h1>电子钟工作台</h1>
+    <div id="source" class="source"><span class="status-dot"></span><span>未连接</span></div>
+  </div>
+  <div class="linkbar" aria-label="设备连接">
+    <div class="link-info"><strong id="link-title">USB 连接</strong><p id="link-hint">插好 USB 数据线后，选择设备。</p></div>
+    <div class="link-controls">
+      <label class="sr-only" for="ports">串口</label><select id="ports"><option value="">正在查找串口…</option></select>
+      <button id="refresh" class="button secondary">刷新</button><button id="connect" class="button primary">连接设备</button>
+    </div>
+  </div>
+  <div id="feedback" class="feedback" role="status" hidden></div>
+
+  <div class="dashboard">
+    <section class="card face-card" id="face-studio" aria-labelledby="face-title">
+      <div class="card-head">
+        <h2 id="face-title">OLED 表盘</h2>
+        <div class="face-heading-controls">
+          <label for="oled-dial">主表盘样式</label><select id="oled-dial"><option value="0">经典翻页</option><option value="1">信息窗</option><option value="2">三针石英</option></select>
+          <span id="face-status" class="small-state">选择一款预览</span>
+        </div>
+      </div>
+      <div class="face-workbench">
+        <div class="face-viewer">
+          <button id="face-prev" class="face-arrow" aria-label="上一款表盘">‹</button>
+          <div id="face-stage" class="face-stage">
+            <img id="face-main" src="/oled-0.png" width="128" height="64" alt="经典表盘示例">
+            <canvas id="face-live" width="128" height="64" role="img" hidden></canvas>
+          </div>
+          <button id="face-next" class="face-arrow" aria-label="下一款表盘">›</button>
+        </div>
+        <div class="face-list" role="group" aria-label="选择表盘">
+          <button class="face-option" data-face="0" aria-pressed="true"><img src="/oled-0.png" width="128" height="64" alt=""><span><strong>主时钟</strong><small id="dial-preview-name">经典翻页</small></span></button>
+          <button class="face-option" data-face="1" aria-pressed="false"><img src="/oled-1.png" width="128" height="64" alt=""><span><strong>天气</strong><small>日期、星期与室外温湿度</small></span></button>
+          <button class="face-option" data-face="2" aria-pressed="false"><img src="/oled-2.png" width="128" height="64" alt=""><span><strong>闹钟列表</strong><small>五组闹钟</small></span></button>
+                  </div>
+      </div>
+      <div class="face-actions">
+        <span id="face-help">静态预览 · 使用示例数据</span>
+        <button id="face-source" class="button ghost quiet" type="button">示例帧</button>
+        <label for="face-auto">自动轮播</label><select id="face-auto" disabled><option value="0">关闭</option><option value="5">每 5 秒</option><option value="10">每 10 秒</option><option value="20">每 20 秒</option></select>
+        <label for="oled-font">OLED 字体</label><select id="oled-font"></select>
+      </div>
+    </section>
+
+    <section class="card clock-card" id="device-clock" data-dial="0" aria-labelledby="clock-title">
+      <canvas id="clock-sky" aria-hidden="true"></canvas>
+      <div class="clock-body">
+        <div class="card-head"><h2 id="clock-title">设备时间</h2><span id="rtc" class="rtc">等待数据</span></div>
+        <div class="clock-main">
+          <div id="device-time" class="clock-number">--:--:--</div>
+          <div id="device-date" class="device-date">等待板卡回传</div>
+        </div>
+        <div class="clock-actions"><button id="sync" class="button on-dark" disabled>同步电脑时间</button><button id="time-live" class="button ghost quiet" hidden disabled>恢复 RTC</button><span id="offset" class="offset"></span></div>
+      </div>
+      <div id="dial" class="dial" aria-hidden="true"><i class="hand hour"></i><i class="hand minute"></i><i class="hand second"></i><i class="pin"></i></div>
+      <dl class="clock-modules" id="clock-modules" hidden>
+        <div><dt>室内</dt><dd id="clock-room">--</dd></div>
+        <div><dt>下个闹钟</dt><dd id="clock-alarm">--</dd></div>
+      </dl>
+    </section>
+
+    <section class="card alarm-card" aria-labelledby="alarm-title">
+      <div class="card-head"><h2 id="alarm-title">闹钟 · 5 组</h2><span id="alarm-state" class="small-state">等待数据</span></div>
+      <ul id="alarm-list" class="alarm-list">
+        <li class="alarm-item" data-index="0"><span class="alarm-idx">1</span><span class="alarm-at">--:--</span><button class="alarm-toggle button ghost quiet" type="button" disabled>--</button><button class="alarm-edit button ghost quiet" type="button" disabled>改</button></li>
+        <li class="alarm-item" data-index="1"><span class="alarm-idx">2</span><span class="alarm-at">--:--</span><button class="alarm-toggle button ghost quiet" type="button" disabled>--</button><button class="alarm-edit button ghost quiet" type="button" disabled>改</button></li>
+        <li class="alarm-item" data-index="2"><span class="alarm-idx">3</span><span class="alarm-at">--:--</span><button class="alarm-toggle button ghost quiet" type="button" disabled>--</button><button class="alarm-edit button ghost quiet" type="button" disabled>改</button></li>
+        <li class="alarm-item" data-index="3"><span class="alarm-idx">4</span><span class="alarm-at">--:--</span><button class="alarm-toggle button ghost quiet" type="button" disabled>--</button><button class="alarm-edit button ghost quiet" type="button" disabled>改</button></li>
+        <li class="alarm-item" data-index="4"><span class="alarm-idx">5</span><span class="alarm-at">--:--</span><button class="alarm-toggle button ghost quiet" type="button" disabled>--</button><button class="alarm-edit button ghost quiet" type="button" disabled>改</button></li>
+      </ul>
+      <div id="ring-details" class="ring-details" hidden>
+        <span id="ring-label" role="status"></span><progress id="ring-progress" max="60" value="0" aria-label="剩余响铃时间"></progress>
+      </div>
+      <div class="device-line"><div><label for="alarm-tone">闹钟铃声</label><small id="tone-status">可在电脑试听</small></div><select id="alarm-tone"></select></div>
+      <div class="alarm-below"><label class="audio-setting"><input type="checkbox" id="audio"> 电脑提示音</label><button id="tone-preview" class="button ghost quiet" type="button">电脑试听</button><button id="stop-alarm" class="button ghost quiet" disabled>停止响铃</button></div>
+      <div class="alarm-below"><button id="open-courses" class="button secondary" type="button">课表闹钟</button><span id="course-brief" class="small-state">导入课表</span></div>
+    </section>
+
+    <section class="card temp-card" aria-labelledby="temp-title">
+      <div class="card-head"><h2 id="temp-title">室内温度</h2>
+        <div class="range-buttons" role="group" aria-label="温度曲线时间窗口">
+          <button type="button" data-range="30" aria-pressed="false">30 秒</button>
+          <button type="button" data-range="60" aria-pressed="false">60 秒</button>
+          <button type="button" data-range="120" aria-pressed="true">120 秒</button>
+        </div>
+      </div>
+      <div class="temp-top"><div id="temperature" class="temp-value">--.- <span>°C</span></div><div class="temp-detail"><span>最低 <b id="low">—</b></span><span>最高 <b id="high">—</b></span></div></div>
+      <div class="plot">
+        <canvas id="chart" role="img" aria-label="Indoor temperature history"></canvas>
+        <span id="chart-tip" class="chart-tip" hidden></span>
+        <div id="plot-empty" class="plot-empty">收到温度数据后开始绘制</div>
+      </div>
+      <div class="temp-footer"><span id="temp-note">最近 120 秒</span><button id="csv" class="button ghost quiet" disabled>导出 CSV</button></div>
+      <div class="outdoor-row"><span>室外 <b id="outdoor">天气读取中…</b></span><span id="outdoor-note" class="small-state"></span><button id="refresh-weather" class="button ghost quiet" disabled>刷新</button></div>
+    </section>
+
+    <section class="card device-card" aria-labelledby="device-title">
+      <div class="card-head"><h2 id="device-title">板卡设置</h2><span id="board-port" class="small-state">USB CDC</span></div>
+      <div class="device-line"><div><span>LED2 手动开关</span><small id="led-state">等待回读</small></div><button id="led" class="switch" role="switch" aria-label="板载 LED2" aria-checked="false" disabled><span></span></button></div>
+      <div class="device-line"><label for="flash">闹钟提醒灯</label><select id="flash" disabled><option value="0">关闭</option><option value="1">慢闪 · 1 Hz</option><option value="2" selected>快闪 · 2.5 Hz</option><option value="3">双闪 · 每秒一组</option></select></div>
+      <div class="device-line"><label for="display-format">OLED 时制</label><select id="display-format" disabled><option value="12">12 小时</option><option value="24">24 小时</option></select></div>
+      <div id="config-note" class="config-note">连接设备后读取设置</div>
+      <div class="device-actions"><button id="test-alarm" class="button primary" disabled>板上试响 8 秒</button><button id="diagnostics" class="button secondary">串口联调</button></div>
+    </section>
+  </div>
+  <footer><span>STM32F103 <i></i> DS1302 <i></i> DS18B20</span><span>115200 8N1</span></footer>
+</main>
+
+<dialog id="alarm-dialog">
+  <form id="alarm-form">
+    <div class="dialog-head"><h2>设置每日闹钟</h2><button type="button" class="button ghost quiet" data-close="alarm-dialog">关闭</button></div>
+    <p>保存后开启闹钟，板卡时间使用 24 小时制。</p>
+    <label for="alarm-input">闹钟时间</label><input id="alarm-input" type="time" required step="60">
+    <div class="dialog-actions"><button type="submit" class="button primary">保存并开启</button></div>
+  </form>
+</dialog>
+
+<dialog id="courses-dialog" aria-labelledby="courses-title">
+  <div class="dialog-head"><h2 id="courses-title">课表闹钟</h2><button type="button" class="button ghost quiet" data-close="courses-dialog">关闭</button></div>
+  <form id="course-import">
+    <label for="course-source">导入来源</label>
+    <select id="course-source">
+      <option value="url">在线课表订阅</option>
+      <option value="ysu">燕山大学教务</option>
+      <option value="file">iCalendar 文件</option>
+    </select>
+    <div data-course-source="url">
+      <label for="course-url">课表订阅链接</label>
+      <input id="course-url" type="text" inputmode="url" maxlength="4096" placeholder="https://…/schedule.ics" autocomplete="off" spellcheck="false" required>
+    </div>
+    <div data-course-source="ysu" hidden>
+      <p>在「我的课表」或「全校课表查询」选好要导入的课表，然后用 ClockLink 扩展复制。 <a href="https://ehall.ysu.edu.cn/index.html" rel="noreferrer" target="_blank">打开一网通办</a> · <a href="https://jwxt.ysu.edu.cn/jwapp/sys/yjsrzfwapp/index.do?type=kcbcx" rel="noreferrer" target="_blank">全校课表查询</a> · <a href="https://webvpn.ysu.edu.cn/" rel="noreferrer" target="_blank">校外 WebVPN</a></p>
+      <label for="course-ysu">粘贴扩展复制的课表</label>
+      <textarea id="course-ysu" rows="2" spellcheck="false" disabled></textarea>
+    </div>
+    <div data-course-source="file" hidden>
+      <label for="course-file">选择 .ics 文件</label>
+      <input id="course-file" type="file" accept=".ics,text/calendar" disabled>
+    </div>
+    <button id="course-import-button" class="button primary" type="submit">联网导入</button>
+  </form>
+  <div class="course-preview">
+    <div class="course-options">
+      <span id="course-summary">尚未导入课表</span>
+      <label for="course-lead">提前提醒（分钟） <input id="course-lead" type="number" min="0" max="120" step="1" value="10" required></label>
+    </div>
+    <ol id="course-lessons" aria-label="已导入的课程"></ol>
+  </div>
+  <p id="course-device">时间以北京时间为准。</p>
+  <p id="course-message" role="status" aria-live="polite"></p>
+  <div class="dialog-actions">
+    <button id="course-clear" type="button" class="button ghost quiet" disabled>清除板上课表</button>
+    <button id="course-sync" type="button" class="button primary" disabled>下载到板卡</button>
+  </div>
+</dialog>
+
+<dialog id="diag-dialog">
+  <div class="dialog-head"><h2>联调记录</h2><button class="button ghost quiet" data-close="diag-dialog">关闭</button></div>
+  <p id="diag-info">等待设备连接。</p>
+  <div class="diag-summary"><span>最近回传 <b id="last-rx">—</b></span><span id="frame-count">—</span></div>
+  <div class="diag-actions"><button id="check-link" class="button primary" disabled>检测串口</button><button id="read" class="button secondary" disabled>立即读取</button><button id="keys" class="button secondary" disabled>按键位图</button><button id="edit-weather" class="button secondary" disabled>推送天气</button></div>
+  <p id="diag-feedback" class="diag-feedback" role="status"></p>
+  <div id="events" class="events" aria-label="联调事件"></div>
+  <details><summary>COM 有显示，板卡无应答</summary><p>先确认 OLED 在走秒，关闭串口助手和调试器的暂停状态。刚烧录或复位过主控时，拔掉 USB，让整板断电，再接回。若仍无应答，核对 STM32 烧录的是 ClockLink 通信固件。</p></details>
+  <details><summary>六键操作</summary><p>K1 进入调时或设铃，编辑时用来继续和保存。经典或天气页长按 K1 恢复实时时钟。K2 切页，编辑时取消。K3 加、K4 减，编辑时长按可连调。在闹钟列表，K3 和 K4 移动选中项，K5 开关当前闹钟。按住 K6 查看当前页的按键帮助，松手即回到当前画面。时制和轮播在上方板卡设置里切换。</p></details>
+</dialog>
+
+<dialog id="weather-dialog">
+  <form id="weather-form">
+    <div class="dialog-head"><h2>推送室外温湿度</h2><button type="button" class="button ghost quiet" data-close="weather-dialog">关闭</button></div>
+    <p>手动填写室外数据，板上 DS18B20 仍独立测量环境温度。</p>
+    <div class="fields"><label>温度 °C<input id="weather-temp" type="number" min="-40" max="60" required></label><label>湿度 %<input id="weather-humidity" type="number" min="0" max="100" required></label>
+      <label>天气<select id="weather-kind"><option value="0">未知</option><option value="1">晴</option><option value="2">多云</option><option value="3">雨</option><option value="4">雪</option><option value="5">雾</option><option value="6">雷雨</option></select></label></div>
+    <div class="dialog-actions"><button type="submit" class="button primary">推送到板卡</button></div>
+  </form>
+</dialog>
+<dialog id="share-dialog" aria-labelledby="share-title">
+  <div class="dialog-head"><h2 id="share-title">星伴 · 扫码体验</h2><button type="button" class="button ghost quiet" data-close="share-dialog">关闭</button></div>
+  <p>同学连接电脑同一个 Wi-Fi 或电脑热点，用手机相机扫码即可体验。默认只能查看，不会修改实物。</p>
+  <div class="share-mode"><span id="share-mode">正在检测局域网…</span><button id="share-reload" type="button" class="button secondary">刷新地址</button></div>
+  <div id="share-ready" hidden>
+    <label for="share-host">选择电脑的局域网地址（通常选择 Wi-Fi 或移动热点）</label>
+    <select id="share-host" class="share-host"></select>
+    <div class="share-qr-wrap"><img id="share-qr" alt="手机端局域网地址的二维码" width="242" height="242"></div>
+    <div class="share-address"><code id="share-url"></code><button id="share-copy" type="button" class="button secondary">复制链接</button></div>
+    <p class="share-note">扫码页可在手机浏览器打开；关掉上位机、断开局域网或更换 IP 后，旧二维码会失效。</p>
+  </div>
+  <div id="share-empty" class="share-empty" hidden>暂未检测到可用的局域网 IPv4 地址。请先在 Windows 打开“移动热点”并让手机连接，然后点“刷新地址”。若提示 Windows 防火墙，请仅允许专用网络。</div>
+  <div id="share-code" class="share-code" hidden><strong>手机控制已开启</strong><span>负责人控制码：</span><b id="share-pin"></b><small>只给需要操作实物的人。同学扫码观看无需输入。</small></div>
+  <p class="share-note">局域网服务默认端口 8766。若手机打不开，请检查电脑与手机是否同网、Windows 防火墙和热点设备隔离设置。</p>
+</dialog>
+</body>
+</html>
