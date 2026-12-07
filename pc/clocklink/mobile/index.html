@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070d22">
+<meta name="description" content="ClockLink 星伴 · STM32 星空智能时钟移动端。">
+<title>星伴 · ClockLink 星空交互体验</title>
+<link rel="stylesheet" href="/m/style.css?v=2">
+<script src="/m/app.js?v=2" defer></script>
+</head>
+<body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<div class="ambient glow-a" aria-hidden="true"></div><div class="ambient glow-b" aria-hidden="true"></div><div class="ambient glow-c" aria-hidden="true"></div>
+<div class="app">
+  <header class="header">
+    <div class="brand"><span class="brand-icon">✧</span><span><strong>ClockLink</strong><small>星伴</small></span></div>
+    <div class="connection" id="connection"><span class="dot"></span><span id="connect-label">正在连接</span></div>
+  </header>
+  <div id="notice" class="notice" role="status">手机和电脑需连接同一 Wi-Fi 或热点，方可读取设备数据。</div>
+  <main>
+    <section class="tab-panel active" data-panel="home" aria-label="星空总览">
+      <div class="eyebrow"><span class="line"></span> 星空时钟 <span class="line"></span></div>
+      <div class="hero">
+        <div class="hero-aurora" aria-hidden="true"></div>
+        <div class="hero-top"><span class="hero-series">✧ 星伴</span><span class="hero-coordinate">时钟观测</span></div>
+        <div class="halo" aria-hidden="true"><div class="orbit-streak"></div><div class="orb orb-a"><span class="planet-texture"></span></div><div class="orb orb-b"></div><div class="orbit orbit-a"></div><div class="orbit orbit-b"></div><div class="orbit orbit-c"></div><div class="star-halo">✦</div><span class="planet-glint planet-glint-a">✧</span><span class="planet-glint planet-glint-b">·</span></div>
+        <div class="hero-data"><div class="hero-caption" id="clock-caption">STM32 设备时间</div>
+          <div class="big-time" id="time" aria-live="off">--:--:<span>--</span></div>
+          <div class="date" id="date">等待 STM32 时钟回传</div></div>
+        <div class="hero-bottom"><div class="glass-chip"><span class="little-star">✦</span> <span id="rtc">设备未就绪</span></div><span class="hint-text">仰望星河 · 与时间相遇</span></div>
+        <div class="hero-actions"><button type="button" class="hero-action hero-action-primary" id="enter-immersive"><span aria-hidden="true">✦</span> 沉浸观星 <span aria-hidden="true">↗</span></button><button type="button" class="hero-action" id="make-poster"><span aria-hidden="true">▧</span> 星光纪念卡</button></div>
+      </div>
+      <div class="live-ribbon"><div class="ribbon-pulse" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div><strong>星际信号</strong><small id="signal-freshness">等待首次设备同步</small></div><span class="ribbon-tag" id="ribbon-tag">等待中</span></div>
+      <div class="section-title"><h2>实时观测</h2></div>
+      <div class="stat-grid">
+        <div class="stat"><div class="stat-icon temp-icon">♨</div><span class="stat-label">环境温度</span><div class="stat-value"><strong id="temp">--.-</strong> <small>°C</small></div><span class="stat-foot" id="temp-foot">等待传感器</span></div>
+        <div class="stat"><div class="stat-icon alarm-icon">♧</div><span class="stat-label">每日闹钟</span><div class="stat-value"><strong id="alarm">--:--</strong></div><span class="stat-foot" id="alarm-foot">等待同步</span></div>
+      </div>
+      <div class="section-title"><h2>设备速览</h2></div>
+      <div class="mini-device"><div class="mini-oled"><img id="home-oled" src="/m/oled-0.png" alt="OLED 表盘预览"></div><div class="mini-copy"><strong id="home-face-name">经典时钟</strong><span>OLED · 128 × 64</span><span id="home-face-desc">等待设备表盘状态</span></div><button class="arrow-button" type="button" data-open="faces" aria-label="查看表盘">›</button></div>
+      <div class="section-title"><h2>星际观测简报</h2></div>
+      <div class="insights-card"><div class="insights-top"><div><span class="micro-heading">观测记录</span><strong>把每一次采样，连成一段时光</strong></div><div class="insights-deco" aria-hidden="true">✦</div></div><div class="insights-grid"><div><span>最低温度</span><strong id="insight-min">--.-°</strong></div><div><span>最高温度</span><strong id="insight-max">--.-°</strong></div><div><span>最近变化</span><strong id="insight-trend">等待采样</strong></div></div><p id="insight-note">根据本次运行保留的温度样本分析，非长期历史记录。</p><button type="button" class="link-action" data-open="environment">查看完整温度曲线 <span aria-hidden="true">↗</span></button></div>
+      <div class="section-title"><h2>星光时刻</h2></div>
+      <div class="focus-card"><div class="focus-copy"><span class="micro-heading">本地计时</span><strong>给自己一小段专注的宇宙</strong><span class="focus-description">静静陪伴，不会更改 STM32 闹钟。</span></div><div class="focus-workspace"><div class="focus-ring"><svg viewBox="0 0 140 140" aria-hidden="true"><circle class="focus-track" cx="70" cy="70" r="60"/><circle class="focus-progress" id="focus-progress" cx="70" cy="70" r="60"/></svg><div class="focus-center"><strong id="focus-time">25:00</strong><small id="focus-label">准备启程</small></div></div><div class="focus-panel"><label for="focus-duration">专注时长</label><select id="focus-duration"><option value="5">5 分钟 · 短暂放松</option><option value="10">10 分钟 · 轻专注</option><option value="25" selected>25 分钟 · 番茄钟</option><option value="45">45 分钟 · 深度专注</option></select><div class="focus-buttons"><button type="button" id="focus-start" class="wide-primary">开启专注</button><button type="button" id="focus-reset" class="focus-reset" aria-label="重置专注计时">↺</button></div></div></div></div>
+      <div class="quiet-tip">✧ 秒数由手机本地平滑显示；设备数据以 STM32 回读为准。</div>
+    </section>
+    <section class="tab-panel" data-panel="faces" aria-label="表盘中心">
+      <div class="page-title"><span class="overline">表盘预览</span><h1>OLED 表盘中心</h1><p>手机可以预览三种表盘。若拥有控制权限，切换后会同步到 STM32 实物。</p></div>
+      <div class="face-feature"><span class="micro-heading">当前表盘</span><div class="large-oled"><img id="featured-oled" src="/m/oled-0.png" alt="当前 OLED 表盘"></div><strong id="featured-name">经典时钟</strong><div class="face-auto"><label for="auto-seconds">自动轮播</label><select id="auto-seconds"><option value="0">关闭</option><option value="5">每 5 秒</option><option value="10">每 10 秒</option><option value="20">每 20 秒</option></select><button type="button" id="apply-auto">应用</button></div></div>
+      <div class="face-grid"><button class="face-choice" data-face="0" type="button"><img src="/m/oled-0.png" alt=""><strong>01 · 经典</strong><small>日期与闹钟</small><span class="choice-state">选择</span></button><button class="face-choice" data-face="1" type="button"><img src="/m/oled-1.png" alt=""><strong>02 · 天气</strong><small>天气与温湿度</small><span class="choice-state">选择</span></button><button class="face-choice" data-face="2" type="button"><img src="/m/oled-2.png" alt=""><strong>03 · 闹钟</strong><small>五组闹钟</small><span class="choice-state">选择</span></button></div>
+      <div class="context-note">表盘预览为静态示意，实际 OLED 当前页以板卡回读为准。</div>
+    </section>
+    <section class="tab-panel" data-panel="alarms" aria-label="闹钟管理">
+      <div class="page-title"><span class="overline">每日闹钟</span><h1>与时间温柔相约</h1><p>设置板卡的每日闹钟，保存后等待 STM32 回读确认。</p></div>
+      <div class="alarm-hero"><span>下一次提醒</span><div class="alarm-number" id="alarm-detail">--:--</div><div class="alarm-pill" id="alarm-description">等待设备回传</div></div>
+      <div class="form-card"><label class="form-label" for="alarm-input">设置提醒时间</label><input id="alarm-input" type="time" value="07:30" required><button class="wide-primary needs-control" id="save-alarm" type="button">保存至 STM32</button><div class="control-row"><div><strong>启用每日闹钟</strong><small>关闭后不会删除闹钟时间</small></div><button type="button" class="toggle needs-control" id="alarm-toggle" aria-pressed="false" aria-label="启停每日闹钟"><i></i></button></div><button class="wide-outline needs-control" id="stop-alarm" type="button">停止正在响铃的闹钟</button></div>
+      <div class="context-note">课程板卡当前支持一组每日闹钟。手机端不虚构多闹钟功能。</div>
+    </section>
+    <section class="tab-panel" data-panel="environment" aria-label="环境监测">
+      <div class="page-title"><span class="overline">环境监测</span><h1>温度观测站</h1><p>来自 DS18B20 的真实数据，由电脑上位机转发。</p></div>
+      <div class="temp-hero"><span>室内实时温度</span><div><b id="environment-temp">--.-</b><small>°C</small></div><span id="environment-hint">等待传感器回传</span></div>
+      <div class="chart-card"><div class="chart-head"><strong>最近温度轨迹</strong><span id="chart-count">暂无数据</span></div><canvas id="temperature-chart" aria-label="最近的温度折线图" role="img"></canvas><div class="chart-legend"><span><i></i> STM32 数据采样</span><span>随设备运行更新</span></div></div>
+      <div class="context-note">数据暂存在上位机内存中；若关闭上位机，曲线会从新会话重新开始。</div>
+    </section>
+    <section class="tab-panel" data-panel="device" aria-label="设备与权限">
+      <div class="page-title"><span class="overline">设备与权限</span><h1>星际连接站</h1><p>手机 → 局域网 → 电脑 Python → USB 串口 → STM32</p></div>
+      <div class="status-card"><div class="status-top"><div class="status-orb">◈</div><div><strong id="device-status">正在读取设备</strong><span id="device-hint">请确认电脑上位机已启动</span></div></div><div class="status-line"><span>连接模式</span><b id="device-mode">--</b></div><div class="status-line"><span>设备读取帧数</span><b id="device-samples">--</b></div><div class="status-line"><span>OLED 当前表盘</span><b id="device-face">--</b></div><div class="status-line"><span>移动端权限</span><b id="device-role">访客 · 仅查看</b></div></div>
+      <div class="form-card" id="pair-card"><div class="permission-header"><strong>设备控制授权</strong></div><p id="pair-info">默认访客只能观看。负责人可以在电脑开启授权模式后使用 6 位控制码。</p><div class="pair-row"><input id="pair-code" type="text" placeholder="6 位控制码" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="设备控制码"><button id="pair" type="button">验证</button></div><button id="unpair" class="wide-outline" type="button" hidden>退出控制模式</button></div>
+      <div class="form-card"><div class="permission-header"><strong>设备设置</strong></div><div class="control-row"><div><strong>LED2 灯光</strong><small>板卡灯光手动开关</small></div><button type="button" class="toggle needs-control" id="led-toggle" aria-label="板载 LED2 灯光" aria-pressed="false"><i></i></button></div><div class="control-row"><div><strong>时间显示</strong><small>OLED 时制</small></div><select id="time-format" class="needs-control"><option value="24">24 小时</option><option value="12">12 小时</option></select></div><button class="wide-primary needs-control" id="sync-time" type="button">使用电脑时间校准 STM32</button></div>
+      <div class="form-card"><div class="permission-header"><strong>体验偏好</strong></div><div class="control-row"><div><strong>动态星空</strong><small>关闭流星和动态光效，节省电量</small></div><button type="button" class="toggle" id="motion-toggle" aria-label="开启或关闭星空动效" aria-pressed="true"><i></i></button></div><div class="control-row"><div><strong>课堂演示</strong><small>一键开启沉浸时钟模式</small></div><button type="button" class="outline-small" id="device-immersive">进入 ↗</button></div></div><div class="context-note">局域网 H5 不需要微信，也不依赖外部网站；请不要把扫码地址映射到公网。</div>
+    </section>
+  </main>
+  <nav class="bottom-nav" aria-label="主导航">
+    <button class="nav-item active" data-tab="home" type="button" aria-current="page"><span class="nav-icon">✧</span><span>星空</span></button>
+    <button class="nav-item" data-tab="faces" type="button"><span class="nav-icon">◉</span><span>表盘</span></button>
+    <button class="nav-item" data-tab="alarms" type="button"><span class="nav-icon">◷</span><span>闹钟</span></button>
+    <button class="nav-item" data-tab="environment" type="button"><span class="nav-icon">⌁</span><span>环境</span></button>
+    <button class="nav-item" data-tab="device" type="button"><span class="nav-icon">◈</span><span>设备</span></button>
+  </nav>
+</div>
+<div id="immersive" class="immersive" role="dialog" aria-modal="true" aria-label="沉浸式星空时钟" hidden><div class="immersive-nebula" aria-hidden="true"></div><div class="immersive-header"><span>✧ ClockLink 星伴</span><button type="button" id="close-immersive" aria-label="关闭沉浸模式">×</button></div><div class="immersive-core"><div class="immersive-planet" aria-hidden="true"><i></i></div><div class="immersive-eyebrow">沉浸时钟</div><div class="immersive-time" id="immersive-time">--:--:--</div><p id="immersive-date">等待设备时钟</p><div class="immersive-status" id="immersive-status">正在连接 ClockLink</div></div><div class="immersive-footer">此刻宇宙，与我们同频 <span>✧</span> 静静发光</div></div>
+<div id="poster-sheet" class="poster-sheet" role="dialog" aria-modal="true" aria-label="星光纪念卡" hidden><div class="poster-panel"><div class="poster-top"><strong>为此刻留一张星光纪念卡</strong><button id="close-poster" type="button" aria-label="关闭纪念卡">×</button></div><p>图片包含当前手机显示的时间与采样温度；长按图片可保存到相册。</p><img id="poster-image" alt="星光纪念卡预览"><div class="poster-buttons"><button type="button" id="refresh-poster">重新生成</button><button type="button" id="save-poster">保存图片 ↓</button></div></div></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

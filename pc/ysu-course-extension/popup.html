@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>ClockLink 燕大课表</title>
+  <style>
+    body { margin: 0; padding: 18px; width: 300px; color: #182734; background: #f6f8fa; font: 14px system-ui, sans-serif; }
+    h1 { margin: 0; font-size: 18px; }
+    p { margin: 8px 0 12px; line-height: 1.5; }
+    label, input { display: block; }
+    input { box-sizing: border-box; width: 100%; border: 1px solid #a8b4bf; border-radius: 4px; padding: 7px; margin: 5px 0 12px; color: inherit; }
+    button { border: 1px solid #326883; border-radius: 4px; background: #fff; color: #193d50; padding: 7px 10px; margin-right: 5px; }
+    button:disabled { opacity: .55; }
+    #status { margin-bottom: 0; }
+    #status[data-error="true"] { color: #943a25; }
+  </style>
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <h1>燕大课表</h1>
+  <p>打开「我的课表」，或在「全校课表查询」选好班级或教室，再读取当前课表。</p>
+  <form id="timetable">
+    <div id="campus-target-row" hidden>
+      <label for="campus-target">班级名称或教室（可留空，读取当前选择）</label>
+      <input id="campus-target" type="text" maxlength="96" placeholder="可填完整班名、班级编号或教室名">
+    </div>
+    <label for="term">学期（可留空）</label>
+    <input id="term" type="text" pattern="[0-9]{4}-[0-9]{4}-[123]" placeholder="2026-2027-1">
+    <label for="monday">第 1 周周一（可留空读取校历）</label>
+    <input id="monday" type="date">
+    <button id="read" type="submit">读取课表</button>
+    <button id="copy" type="button" disabled>复制课表</button>
+  </form>
+  <p id="status" role="status" aria-live="polite"></p>
+</body>
+</html>
