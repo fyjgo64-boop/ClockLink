@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QTimer, Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
@@ -14,7 +16,7 @@ from .dashboard_parts import AlarmCard, ClockCard, FaceCard, box, frame, picker,
 from .device_pages import DiagnosticsPage
 from .dialog import WorkbenchDialog
 from .help_page import HelpPage
-from .resources import bundled_firmware_path
+from .resources import bundled_firmware_name, bundled_firmware_path
 from .style import WorkbenchCombo, button, label
 from .temperature import TemperatureCard
 from .timetable import TodayCard, day_in_beijing
@@ -279,8 +281,8 @@ class MainWindow(ChromeWindow):
         actions = QHBoxLayout()
         self.test = button("板上试响 8 秒", lambda: self.control("test"), primary=True)
         actions.addWidget(self.test)
-        self.firmware_upgrade = button("固件升级", self.upgrade_bundled_firmware)
-        self.firmware_upgrade.setToolTip("将上位机内置固件安装到已连接的 ClockLink 设备")
+        self.firmware_upgrade = button("固件升级", self.choose_update_source)
+        self.firmware_upgrade.setToolTip("查看内置固件或选择本地固件包")
         actions.addWidget(self.firmware_upgrade)
         actions.addWidget(button("串口联调", self.open_diagnostics))
         actions.addStretch()
@@ -469,30 +471,50 @@ class MainWindow(ChromeWindow):
                     self.board["info"].get("IAP") == "1" and not (self.courses.writing or
                     self.day_writing or self.connecting or self.firmware_dialog))
 
-    def upgrade_bundled_firmware(self):
-        path = bundled_firmware_path()
-        if not path.is_file():
-            QMessageBox.warning(self, "固件升级", "找不到内置固件。请重新解压完整的上位机发布包。")
-            return
-        self.start_firmware(str(path), "安装上位机内置固件？")
-
-    def choose_firmware(self):
-        if not self.firmware_available():
-            return
-        path, _ = QFileDialog.getOpenFileName(self, "选择 ClockLink 固件包", "", "ClockLink 固件包 (*.clkfw)")
-        if path:
-            self.start_firmware(path, "安装所选固件？")
-
-    def start_firmware(self, path, prompt):
+    def choose_update_source(self):
         if not self.firmware_available():
             return
         port = self.board["port"]
         version = self.board["info"].get("FW", "—")
-        if QMessageBox.question(self, "固件升级",
-                                f"{prompt}\n设备 {port} · 当前固件 {version}\n升级时请保持 USB 数据线连接。",
-                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+        path = bundled_firmware_path()
+        available = path.is_file()
+        firmware = bundled_firmware_name(path) if available else "文件缺失"
+
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("固件升级")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(f"当前固件 {version} · {port}\n内置固件 {firmware}")
+        dialog.setInformativeText("升级时请保持 USB 数据线连接。")
+        install = dialog.addButton("安装内置固件", QMessageBox.ButtonRole.AcceptRole)
+        install.setEnabled(available)
+        local = dialog.addButton("选择本地 .clkfw…", QMessageBox.ButtonRole.ActionRole)
+        cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+
+        selected = dialog.clickedButton()
+        if selected is install:
+            self.start_firmware(str(path), port)
+        elif selected is local and self.firmware_available() and self.board["port"] == port:
+            self.choose_firmware()
+
+    def choose_firmware(self):
+        if not self.firmware_available():
             return
+        port = self.board["port"]
+        version = self.board["info"].get("FW", "—")
+        path, _ = QFileDialog.getOpenFileName(self, "选择 ClockLink 固件包", "", "ClockLink 固件包 (*.clkfw)")
+        if not path:
+            return
+        prompt = f"安装 {Path(path).name}？\n当前固件 {version} · {port}\n升级时请保持 USB 数据线连接。"
+        answer = QMessageBox.question(self, "固件升级", prompt,
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                      QMessageBox.StandardButton.Cancel)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.start_firmware(path, port)
+
+    def start_firmware(self, path, port):
         if not self.firmware_available() or self.board["port"] != port:
             return
         dialog = QProgressDialog("正在传输固件…", "", 0, 0, self)

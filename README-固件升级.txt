@@ -1,6 +1,6 @@
-﻿ClockLink 1.7.1 固件和上位机源码
+﻿ClockLink 1.7.1 固件与 1.7.2 上位机源码
 
-客户用 Type-C 连接已预装 ClockLink Bootloader 的设备，打开新版上位机的「设置 → 固件升级」。上位机安装内置固件，显示设备重启后的确认结果。
+客户用 Type-C 连接已预装 ClockLink Bootloader 的设备，在「设置 → 固件升级」查看当前版本、安装内置固件或选择本地 .clkfw 文件。
 
 交付方通过板载 SWD 烧录 release/ClockLink-Factory.hex 来完成首次预装。Bootloader 从 0x08000000 启动，APP 链接到 0x08002000。应用自检成功后确认，连续两次看门狗试启动均未确认时，Bootloader 从 W25Q16 恢复先前应用。
 
@@ -13,3 +13,5 @@
 .\pc\build_release.ps1 -FirmwarePackage .\device\MDK-ARM\StdPeriph\ClockLink-STM32.hex
 
 构建上位机依赖 pc/requirements-release.txt 中的 Python 包及 Rust 工具链，也可用 -CoreExecutable 指定预编译的 Windows x64 Rust 核心。
+
+构建时可用 -FirmwareLabel 指定内置固件的显示名称，默认取固件源文件名。

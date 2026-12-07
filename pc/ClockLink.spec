@@ -42,6 +42,7 @@ a = Analysis(
         (str(pc / "clocklink_qt" / "help_assets"), "clocklink_qt/help_assets"),
         (str(pyside / "translations" / "qtbase_zh_CN.qm"), "PySide6/translations"),
         (str(firmware), "firmware"),
+        (str(firmware.with_name("firmware-name.txt")), "firmware"),
     ],
 )
 pyz = PYZ(a.pure)

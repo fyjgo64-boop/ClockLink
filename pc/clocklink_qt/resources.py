@@ -21,3 +21,12 @@ def bundled_firmware_path():
     if getattr(sys, "frozen", False):
         return resources / "firmware" / "ClockLink.clkfw"
     return resources.parent / "release" / "ClockLink-1.7.1.clkfw"
+
+
+def bundled_firmware_name(path):
+    if getattr(sys, "frozen", False):
+        try:
+            return path.with_name("firmware-name.txt").read_text(encoding="utf-8-sig").strip() or path.stem
+        except (OSError, UnicodeError):
+            pass
+    return path.stem

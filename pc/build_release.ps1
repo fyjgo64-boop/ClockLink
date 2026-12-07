@@ -3,7 +3,8 @@ param(
     [string]$Cargo = 'cargo',
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build-desktop'),
     [string]$CoreExecutable,
-    [string]$FirmwarePackage = (Join-Path $PSScriptRoot '../release/ClockLink-1.7.1.clkfw')
+    [string]$FirmwarePackage = (Join-Path $PSScriptRoot '../release/ClockLink-1.7.1.clkfw'),
+    [string]$FirmwareLabel
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +29,8 @@ switch ($firmware.Extension) {
     '.clkfw' { Copy-Item -LiteralPath $firmware.FullName -Destination $bundledFirmware -Force }
     default { throw 'Select a ClockLink .clkfw package or a relocated APP .hex.' }
 }
+if ([string]::IsNullOrWhiteSpace($FirmwareLabel)) { $FirmwareLabel = $firmware.BaseName }
+[IO.File]::WriteAllText((Join-Path $firmwareDirectory 'firmware-name.txt'), $FirmwareLabel.Trim())
 
 if (-not $CoreExecutable) {
     $crate = Join-Path $PSScriptRoot 'rust-core'
