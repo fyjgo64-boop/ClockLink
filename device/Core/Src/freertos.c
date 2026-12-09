@@ -220,6 +220,7 @@ void StartDisplayTask(void *argument)
     if (Render_NeedsFrame(&clock, &view, &last_clock, &last_view, (uint8_t)(last_colon == 0xffu),
                           (uint8_t)(colon != last_colon || weather != last_weather)))
     {
+      OLED_TimingBoundary(clock.second_at_ms, (uint8_t)(clock.rtc_ok && !clock.manual));
       Render_Frame(&clock, &view, colon);
       last_clock = clock;
       last_view = view;

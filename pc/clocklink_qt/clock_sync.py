@@ -11,6 +11,8 @@ def sync_text(state):
         return f"{title} · {source['name']}", f"{source_text}\n最近 RTC 回读 {rtc}（北京时间）"
     if phase == "demo":
         return "模拟时钟", "当前连接模拟板卡。"
+    if phase == "observing":
+        return "时序采集中", "记录 RTC 独立走时，采集结束后恢复自动校时。"
     if phase == "retry":
         detail = state.get("error") or ""
         if check.get("rtc"):

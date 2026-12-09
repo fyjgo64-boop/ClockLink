@@ -7,7 +7,6 @@
 #include "clocklink_cn.h"
 #include "clocklink_pc_digits.h"
 #include "oled.h"
-#include "w25q16.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -72,6 +71,9 @@ static uint8_t rule_phase;
 static uint8_t shown_body[OLED_PAGES][OLED_W];
 static uint8_t day_body[OLED_PAGES][OLED_W];
 static uint32_t day_date, day_address, day_started, day_base;
+static uint32_t day_next_check;
+static uint16_t day_remaining;
+static uint8_t day_next_page;
 static uint8_t day_manual_page = 0xffu;
 
 static uint8_t prepare_day(const AppClock_t *clock, uint32_t now, uint8_t interval,
@@ -87,6 +89,12 @@ static uint8_t prepare_day(const AppClock_t *clock, uint32_t now, uint8_t interv
         day_manual_page = 0xffu;
         day_address = 0u;
         day_date = date;
+        day_next_check = now - 1000u;
+        day_remaining = UINT16_MAX;
+    }
+    if (date && now - day_next_check >= 1000u) {
+        day_next_check = now;
+        day_remaining = AppStore_NextCourse(date, (uint16_t)(clock->hour * 60u + clock->minute), &day_next_page);
     }
     uint32_t period = interval ? (uint32_t)interval * 1000u : 6000u;
     uint32_t index;
@@ -101,16 +109,13 @@ static uint8_t prepare_day(const AppClock_t *clock, uint32_t now, uint8_t interv
             day_started = now;
             day_manual_page = 0xffu;
         }
-        index = day_base + (now - day_started) / period;
+        index = day_remaining != UINT16_MAX ? day_next_page : day_base + (now - day_started) / period;
     }
     uint32_t next = date && AppStore_Available() ? AppStore_DayFrame(date, index) : 0u;
     if (next == UINT32_MAX || next == day_address) return 0u;
     if (next) {
         uint8_t *buffer = (uint8_t *)OLED_Framebuffer();
-        if (!W25Q_Read(next, buffer, sizeof(day_body))) return 0u;
-        /* Inverted term bitmaps leave blank columns in the NOR erased state. */
-        if (next < W25Q_DAY_BASE)
-            for (unsigned i = 0; i < sizeof(day_body); ++i) buffer[i] = (uint8_t)~buffer[i];
+        if (!AppStore_ReadDayFrame(next, buffer)) return 0u;
         memcpy(day_body, buffer, sizeof(day_body));
         if (!day_address) day_started = now;
     }
@@ -673,16 +678,16 @@ static void weather_icon(unsigned x, unsigned y, uint8_t kind)
     }
 }
 
-static void temperature_digits(uint8_t anchor, uint8_t y, int temperature, uint8_t step)
+static void temperature_digits(uint8_t anchor, uint8_t y, int temperature, uint8_t step, uint8_t width)
 {
     char text[8];
     unsigned length = (unsigned)snprintf(text, sizeof(text), "%d", temperature);
-    draw_value(anchor - length * step, y, text, 14u, 28u);
+    draw_value(anchor - length * step, y, text, width, 28u);
 }
 
-static void forecast_card(const LocalView *view, unsigned index, uint8_t top)
+static void forecast_card(const LocalView *view, unsigned index, uint8_t top, uint8_t cached)
 {
-    char text[8] = "--/--";
+    char text[12] = "--/--";
     uint32_t date = view->forecast_date;
     unsigned month = date / 100u % 100u;
     if (month >= 1u && month <= 12u) {
@@ -694,13 +699,23 @@ static void forecast_card(const LocalView *view, unsigned index, uint8_t top)
         }
         pair_text(text, month, '/', day);
     }
-    draw_text(49u, top + 1u, text, OLED_WHITE);
+    if (cached) {
+        (void)snprintf(text + 5u, sizeof(text) - 5u, " %s", word(CL_TEXT_CACHED));
+        draw_text((OLED_W - text_width(text)) / 2u, top, text, OLED_WHITE);
+    } else {
+        draw_text(49u, top + 1u, text, OLED_WHITE);
+    }
     draw_text(4u, top + 1u, word(CL_TEXT_LOW), OLED_WHITE);
     right_text(124u, top + 1u, word(CL_TEXT_HIGH));
     const AppStoreDay *day = &view->forecast[index];
     weather_icon(52u, top + 10u, day->kind);
-    temperature_digits(27u, top + 13u, day->low_c, 8u);
-    temperature_digits(103u, top + 13u, day->high_c, 8u);
+    /* Keep room for the caption when a temperature has a sign and two digits. */
+    temperature_digits(26u, top + 13u, day->low_c, 8u, day->low_c < -9 ? 11u : 14u);
+    temperature_digits(104u, top + 13u, day->high_c, 8u, day->high_c < -9 ? 11u : 14u);
+    /* The nine weather words follow the icon IDs used by stored forecasts. */
+    const char *condition = day->kind > 0u && day->kind <= ART_ICON_COUNT ?
+        word(CL_TEXT_WX_KIND_1 + day->kind - 1u) : "--";
+    centered_text(OLED_W / 2u, top + 31u, condition);
 }
 
 static void render_weather(const AppClock_t *clock)
@@ -720,7 +735,7 @@ static void render_weather(const AppClock_t *clock)
         draw_text(5u, 39u, text, OLED_WHITE);
     }
     if (known) {
-        temperature_digits(98u, 20u, weather.temp_c, 16u);
+        temperature_digits(98u, 20u, weather.temp_c, 16u, 14u);
         draw_text(101u, 20u, word(CL_TEXT_OUTDOOR), OLED_WHITE);
         draw_text(109u, 36u, word(CL_TEXT_CELSIUS), OLED_WHITE);
     } else {
@@ -792,6 +807,8 @@ static unsigned card_offset(uint8_t index, uint32_t now)
 static void render_cards(const AppClock_t *clock, const LocalView *view, uint32_t now)
 {
     uint8_t alarms = (uint8_t)(motion.page == UI_ALARMS);
+    uint32_t today = (uint32_t)clock->year * 10000u + clock->month * 100u + clock->day;
+    uint8_t cached = (uint8_t)(!clock->rtc_ok || view->forecast_date != today);
     unsigned count = alarms ? LOCAL_ALARM_COUNT : APP_STORE_DAYS;
     unsigned selected = alarms ? view->selected : view->forecast_day;
     unsigned offset = card_offset((uint8_t)selected, now);
@@ -807,7 +824,7 @@ static void render_cards(const AppClock_t *clock, const LocalView *view, uint32_
             index = 0u;
         }
         if (alarms) alarm_card(view, index, (uint8_t)y);
-        else forecast_card(view, index, (uint8_t)y);
+        else forecast_card(view, index, (uint8_t)y, cached);
     }
 
     uint8_t (*pixels)[OLED_W] = OLED_Framebuffer();
@@ -842,11 +859,6 @@ static void render_cards(const AppClock_t *clock, const LocalView *view, uint32_
         separator(3u, 16u, 122u);
         if (motion.swapped) right_text(127u, 3u, heading);
         else draw_text(1u, 3u, heading, OLED_WHITE);
-        uint32_t today = (uint32_t)clock->year * 10000u + clock->month * 100u + clock->day;
-        const char *unit = clock->rtc_ok && view->forecast_date == today ?
-            word(CL_TEXT_CELSIUS) : (frame_english ? "Old" : word(CL_TEXT_CACHED));
-        OLED_FillRect(51u, 50u, 26u, 12u, OLED_BLACK);
-        draw_text((OLED_W - text_width(unit)) / 2u, 50u, unit, OLED_WHITE);
     }
 }
 
@@ -1070,6 +1082,14 @@ static void compose(const AppClock_t *clock, const LocalView *view, uint32_t now
                     memset(body[p], 0, 55u);
                     memcpy(body[p] + 73u, day_body[p], 55u);
                 }
+            }
+            if (!view->day_manual && day_remaining != UINT16_MAX) {
+                unsigned x = motion.swapped ? 76u : 0u;
+                char countdown[12];
+                for (unsigned p = 0u; p < 2u; ++p) memset(body[p] + x, 0, 52u);
+                (void)snprintf(countdown, sizeof(countdown), "%s%u%s", word(CL_TEXT_COURSE_DISTANCE),
+                               (unsigned)day_remaining, word(CL_TEXT_COURSE_UNIT));
+                draw_text((int)x + 3, 4u, countdown, OLED_WHITE);
             }
             if (!rule_visible(19u)) OLED_HLine(3u, 19u, 122u, OLED_BLACK);
             if (!rule_visible(41u)) OLED_HLine(3u, 41u, 122u, OLED_BLACK);

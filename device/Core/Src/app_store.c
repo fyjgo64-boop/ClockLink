@@ -203,8 +203,12 @@ typedef struct {
 #define COURSE_MAGIC 0x31535243u /* CRS1 */
 #define DAY_MAGIC    0x31594144u /* DAY1 */
 #define TERM_MAGIC   0x314d5254u /* TRM1 */
+#define PACKED_TERM_MAGIC 0x324d5254u /* TRM2 */
 #define DAY_FRAME_BYTES 1024u
 #define TERM_KEYS_OFFSET 24u
+#define PACKED_FRAME_REF 0x80000000u
+#define PACKED_FRAME_INDEX 0xfffu
+#define PACKED_HEADER_BYTES 256u
 
 /* The header format is shared by reminder keys and display bitmaps. */
 static uint32_t active_slot(uint32_t base, uint32_t step, uint32_t magic,
@@ -214,7 +218,8 @@ static uint32_t active_slot(uint32_t base, uint32_t step, uint32_t magic,
     for (uint32_t addr = base; addr <= base + step; addr += step) {
         SlotHeader slot;
         if (!W25Q_Read(addr, &slot, sizeof(slot))) return UINT32_MAX;
-        if (slot.magic == magic && slot.count <= capacity &&
+        if ((slot.magic == magic || (magic == TERM_MAGIC && slot.magic == PACKED_TERM_MAGIC)) &&
+            slot.count <= capacity &&
             slot.inverse == ~(((uint32_t)slot.generation << 16) | slot.count) &&
             (!chosen || (int16_t)(slot.generation - active->generation) > 0)) {
             *active = slot;
@@ -228,6 +233,13 @@ static uint32_t term_slot(SlotHeader *slot)
 {
     return active_slot(W25Q_TERM_BASE, W25Q_TERM_SLOT, TERM_MAGIC,
                        (W25Q_SECTOR_SIZE - sizeof(*slot)) / 4u, slot);
+}
+
+uint8_t AppStore_AllowLegacyTermWrite(void)
+{
+    SlotHeader slot;
+    uint32_t base = term_slot(&slot);
+    return (uint8_t)(base == 0u || (base != UINT32_MAX && slot.magic != PACKED_TERM_MAGIC));
 }
 
 int8_t AppStore_CourseDue(uint32_t minute)
@@ -254,14 +266,16 @@ int8_t AppStore_CourseDue(uint32_t minute)
     return 0;
 }
 
-static uint32_t term_frame(uint32_t base, uint16_t key_count, uint32_t date, uint32_t page)
+static uint32_t term_frame(uint32_t base, const SlotHeader *slot, uint32_t date, uint32_t page)
 {
     uint16_t meta[3]; /* First date key, date-index length, OLED frame count. */
     uint16_t entry = 0u;
     if (!W25Q_Read(base + sizeof(SlotHeader), meta, sizeof(meta))) return UINT32_MAX;
-    uint32_t index = TERM_KEYS_OFFSET + 4u * key_count;
+    uint32_t index = TERM_KEYS_OFFSET + 4u * slot->count;
     uint32_t frames = index + 2u * meta[1];
-    if (!meta[2] || frames + DAY_FRAME_BYTES * meta[2] > W25Q_TERM_SLOT) {
+    uint8_t packed = (uint8_t)(slot->magic == PACKED_TERM_MAGIC);
+    if (!meta[2] || meta[2] > PACKED_FRAME_INDEX + 1u || frames > W25Q_TERM_SLOT ||
+        (!packed && frames + DAY_FRAME_BYTES * meta[2] > W25Q_TERM_SLOT)) {
         s_day_pages = 0u;
         return 0u;
     }
@@ -271,17 +285,19 @@ static uint32_t term_frame(uint32_t base, uint16_t key_count, uint32_t date, uin
     unsigned first = entry >> 4, count = entry & 15u;
     if (!count || first + count > meta[2]) {
         s_day_pages = 1u;
-        return base + frames; /* Common empty-day frame. */
+        first = 0u; /* Common empty-day frame. */
+    } else {
+        s_day_pages = (uint8_t)count;
+        first += page % count;
     }
-    s_day_pages = (uint8_t)count;
-    return base + frames + DAY_FRAME_BYTES * (first + page % count);
+    return packed ? (PACKED_FRAME_REF | base | first) : base + frames + DAY_FRAME_BYTES * first;
 }
 
 uint32_t AppStore_DayFrame(uint32_t date, uint32_t page)
 {
     SlotHeader active;
     uint32_t base = term_slot(&active);
-    if (base) return base == UINT32_MAX ? base : term_frame(base, active.count, date, page);
+    if (base) return base == UINT32_MAX ? base : term_frame(base, &active, date, page);
     base = active_slot(W25Q_DAY_BASE, W25Q_DAY_SLOT, DAY_MAGIC,
                        (W25Q_DAY_SLOT - sizeof(active) - 4u) / DAY_FRAME_BYTES, &active);
     uint32_t stored_date = 0u;
@@ -292,4 +308,140 @@ uint32_t AppStore_DayFrame(uint32_t date, uint32_t page)
     return base + sizeof(active) + 4u + (page % active.count) * DAY_FRAME_BYTES;
 }
 
+typedef struct {
+    uint32_t address;
+    uint16_t remaining;
+    uint8_t next, loaded;
+    uint8_t bytes[64];
+} PackedInput;
+
+static int packed_byte(PackedInput *input)
+{
+    if (input->next == input->loaded) {
+        uint16_t length = input->remaining;
+        if (length > sizeof(input->bytes)) length = sizeof(input->bytes);
+        if (!length || !W25Q_Read(input->address, input->bytes, length)) return -1;
+        input->address += length;
+        input->remaining -= length;
+        input->next = 0u;
+        input->loaded = (uint8_t)length;
+    }
+    return input->bytes[input->next++];
+}
+
+static uint8_t packed_block(uint32_t offsets, uint32_t data, uint32_t size,
+                            uint16_t block, uint8_t *pixels, unsigned length)
+{
+    uint32_t span[2];
+    if (!W25Q_Read(offsets + 4u * block, span, sizeof(span)) || span[1] > size ||
+        span[0] >= span[1] || span[1] - span[0] > length) return 0u;
+    uint16_t bytes = (uint16_t)(span[1] - span[0]);
+    if (bytes == length) return W25Q_Read(data + span[0], pixels, bytes);
+
+    PackedInput input;
+    input.address = data + span[0];
+    input.remaining = bytes;
+    input.next = input.loaded = 0u;
+    while (length) {
+        int token = packed_byte(&input);
+        if (token < 0 || token == 128) return 0u;
+        unsigned count = (unsigned)(token < 128 ? token + 1 : 257 - token);
+        if (count > length) return 0u;
+        length -= count;
+        if (token >= 128) {
+            int byte = packed_byte(&input);
+            if (byte < 0) return 0u;
+            memset(pixels, byte, count);
+            pixels += count;
+        } else {
+            while (count--) {
+                int byte = packed_byte(&input);
+                if (byte < 0) return 0u;
+                *pixels++ = (uint8_t)byte;
+            }
+        }
+    }
+    return (uint8_t)(!input.remaining && input.next == input.loaded);
+}
+
+static uint8_t read_packed_frame(uint32_t reference, uint8_t *pixels)
+{
+    uint32_t base = reference & ~(PACKED_FRAME_REF | PACKED_FRAME_INDEX);
+    uint16_t frame = (uint16_t)(reference & PACKED_FRAME_INDEX);
+    if (base != W25Q_TERM_BASE && base != W25Q_TERM_BASE + W25Q_TERM_SLOT) return 0u;
+    SlotHeader slot;
+    uint16_t meta[3];
+    if (!W25Q_Read(base, &slot, sizeof(slot)) || slot.magic != PACKED_TERM_MAGIC ||
+        !W25Q_Read(base + sizeof(slot), meta, sizeof(meta)) || frame >= meta[2]) return 0u;
+
+    uint32_t graphics = TERM_KEYS_OFFSET + 4u * slot.count + 2u * meta[1];
+    struct { uint16_t heads, bodies; uint32_t size; } table;
+    if (graphics > W25Q_TERM_SLOT - sizeof(table) ||
+        !W25Q_Read(base + graphics, &table, sizeof(table)) || !table.bodies ||
+        table.heads > meta[2] || table.bodies > meta[2]) return 0u;
+    uint32_t map = graphics + sizeof(table);
+    uint32_t offsets = map + (table.heads ? 4u * meta[2] : 0u);
+    uint32_t data = offsets + 4u * (table.heads + table.bodies + 1u);
+    if (data > W25Q_TERM_SLOT || table.size > W25Q_TERM_SLOT - data) return 0u;
+    if (!table.heads)
+        return (uint8_t)(table.bodies == meta[2] &&
+               packed_block(base + offsets, base + data, table.size, frame, pixels, DAY_FRAME_BYTES));
+
+    uint16_t blocks[2];
+    if (!W25Q_Read(base + map + 4u * frame, blocks, sizeof(blocks)) ||
+        blocks[0] >= table.heads || blocks[1] >= table.bodies) return 0u;
+    return (uint8_t)(packed_block(base + offsets, base + data, table.size, blocks[0], pixels, PACKED_HEADER_BYTES) &&
+           packed_block(base + offsets, base + data, table.size, (uint16_t)(table.heads + blocks[1]),
+                        pixels + PACKED_HEADER_BYTES, DAY_FRAME_BYTES - PACKED_HEADER_BYTES));
+}
+
+uint8_t AppStore_ReadDayFrame(uint32_t frame, uint8_t *pixels)
+{
+    uint8_t packed = (uint8_t)((frame & PACKED_FRAME_REF) != 0u);
+    if (!(packed ? read_packed_frame(frame, pixels) : W25Q_Read(frame, pixels, DAY_FRAME_BYTES))) return 0u;
+    if (packed || frame < W25Q_DAY_BASE)
+        for (unsigned i = 0; i < DAY_FRAME_BYTES; ++i) pixels[i] = (uint8_t)~pixels[i];
+    return 1u;
+}
+
 uint8_t AppStore_DayPages(void) { return s_day_pages; }
+
+uint16_t AppStore_NextCourse(uint32_t date, uint16_t minute, uint8_t *page)
+{
+    SlotHeader slot;
+    uint32_t base = term_slot(&slot);
+    struct { uint16_t first, span, frames, encoding; uint32_t archive; } meta;
+    if (!base || base == UINT32_MAX || !W25Q_Read(base + sizeof(slot), &meta, sizeof(meta))) return UINT16_MAX;
+    uint32_t day = (((date / 10000u) - 2000u) << 9) | ((date / 100u % 100u) << 5) | (date % 100u);
+    day -= meta.first;
+    uint32_t index = TERM_KEYS_OFFSET + 4u * slot.count;
+    uint32_t graphics = index + 2u * meta.span;
+    uint16_t entry;
+    if (day >= meta.span || graphics > W25Q_TERM_SLOT ||
+        !W25Q_Read(base + index + 2u * day, &entry, sizeof(entry))) return UINT16_MAX;
+    unsigned count = entry & 15u, first = entry >> 4;
+    if (!count || first + count > meta.frames) return UINT16_MAX;
+
+    uint32_t end = graphics + DAY_FRAME_BYTES * meta.frames;
+    if (slot.magic == PACKED_TERM_MAGIC) {
+        struct { uint16_t heads, bodies; uint32_t size; } table;
+        if (graphics > W25Q_TERM_SLOT - sizeof(table) ||
+            !W25Q_Read(base + graphics, &table, sizeof(table)) || table.size > W25Q_TERM_SLOT) return UINT16_MAX;
+        end = graphics + sizeof(table) + (table.heads ? 4u * meta.frames : 0u) +
+              4u * (table.heads + table.bodies + 1u) + table.size;
+    }
+    if (end > W25Q_TERM_SLOT || meta.archive > W25Q_TERM_SLOT - end) return UINT16_MAX;
+    end += meta.archive;
+    uint32_t tag;
+    uint16_t minutes[15];
+    if (end + 8u + 2u * meta.frames > W25Q_TERM_SLOT ||
+        !W25Q_Read(base + end, &tag, sizeof(tag)) || tag != 0x314e4c43u || /* CLN1 */
+        !W25Q_Read(base + end + 8u + 2u * first, minutes, (uint16_t)(2u * count))) return UINT16_MAX;
+    for (unsigned i = 0; i < count; ++i) {
+        if (minutes[i] >= minute && minutes[i] < 1440u) {
+            *page = (uint8_t)i;
+            return (uint16_t)(minutes[i] - minute);
+        }
+    }
+    return UINT16_MAX;
+}

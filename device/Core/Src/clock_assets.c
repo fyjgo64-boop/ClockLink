@@ -1,5 +1,5 @@
 #include "clock_assets.h"
-#include "clocklink_fonts.h"
+#include "clocklink_fallback_font.h"
 #include "w25q16.h"
 #include <stddef.h>
 #include <string.h>
@@ -15,6 +15,7 @@ static ClockAtlas atlas;
 static uint8_t loaded;
 static uint32_t font_base;
 static uint8_t font_count;
+static uint8_t supplemental_fonts;
 static struct {
     uint32_t crc;
     ClockFont face;
@@ -69,6 +70,8 @@ void ClockAssets_Load(void)
     font_base = 0u;
     font_count = 0u;
     active_id = 0xffu;
+    supplemental_fonts = (uint8_t)(W25Q_Read(CLOCK_FONT_BANK, header, 8u) &&
+                                  !memcmp(header, "CLKLFNT2", 8u));
     if (!W25Q_Read(CLOCK_ASSET_BASE, header, sizeof(header)) ||
         memcmp(header, "CLAF", 4u) || header[4] != 1u || header[5] != 0u ||
         !header[6] || header[6] > 15u || header[7]) return;
@@ -93,15 +96,20 @@ void ClockAssets_Load(void)
 
 const ClockAtlas *ClockAssets_Atlas(void) { return loaded ? &atlas : 0; }
 
+static uint8_t load_font(uint32_t address, uint8_t id)
+{
+    return (uint8_t)(W25Q_Read(address + (uint32_t)id * sizeof(font_record), &font_record, sizeof(font_record)) &&
+           ~checksum_update(0xffffffffu, &font_record.face, sizeof(font_record.face)) == font_record.crc);
+}
+
 const ClockFont *ClockAssets_Font(uint8_t id)
 {
     if (id >= CLOCK_FONT_COUNT) id = CLOCK_FONT_DEFAULT;
     if (id != active_id) {
         active_id = id;
-        if (id >= font_count ||
-            !W25Q_Read(font_base + (uint32_t)id * sizeof(font_record), &font_record, sizeof(font_record)) ||
-            ~checksum_update(0xffffffffu, &font_record.face, sizeof(font_record.face)) != font_record.crc)
-            clocklink_expand_font(id, &font_record.face);
+        if ((id >= font_count || !load_font(font_base, id)) &&
+            (!supplemental_fonts || !load_font(CLOCK_FONT_BANK + 8u, id)))
+            clocklink_expand_font(&font_record.face);
     }
     return &font_record.face;
 }

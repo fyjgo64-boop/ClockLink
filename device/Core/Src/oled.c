@@ -7,6 +7,7 @@
   ******************************************************************************
   */
 #include "oled.h"
+#include "app_clock.h"
 #include "i2c.h"
 #if defined(__CC_ARM)
 /* Let the linker discard the legacy text bank when the renderer does not use it. */
@@ -26,6 +27,8 @@ static uint8_t  s_ready = 0;
 static uint8_t  s_valid;
 static uint8_t  s_visible;
 static uint32_t s_started;
+static uint32_t s_frame_boundary, s_sent_boundary;
+static uint8_t s_frame_trace, s_sent_trace;
 enum { TX_IDLE, TX_ACTIVE, TX_DONE, TX_FAULT };
 static volatile uint8_t s_tx_state;
 #define OLED_TX_TIMEOUT_MS (24u + ((OLED_PAGES * OLED_W + 2u) * 9000u / CLOCKLINK_OLED_I2C_HZ))
@@ -43,6 +46,7 @@ uint8_t OLED_CanRefresh(void)
         uint8_t state = I2C1_PollDMA();
         if (state == I2C1_DMA_DONE) {
             s_tx_state = TX_DONE;
+            if (s_sent_trace) AppTiming_Mark(s_sent_boundary, HAL_GetTick(), 1u);
         } else if (state == I2C1_DMA_ERROR ||
                    (HAL_GetTick() - s_started) >= OLED_TX_TIMEOUT_MS) {
             s_tx_state = TX_FAULT;
@@ -165,12 +169,19 @@ static void refresh(uint8_t page_start, uint8_t page_end, uint8_t full)
     uint8_t *payload = (uint8_t *)s_sent + offset;
     memcpy(payload, (const uint8_t *)s_buf + offset, count);
     s_started = HAL_GetTick();
+    s_sent_boundary = s_frame_boundary;
+    s_sent_trace = s_frame_trace;
     s_tx_state = TX_ACTIVE;
     if (!I2C1_StartWriteDMA(s_addr, 0x40u, payload, count))
         s_tx_state = TX_FAULT;
 }
 
 void OLED_Refresh(void) { refresh(0u, OLED_PAGES - 1u, 0u); }
+void OLED_TimingBoundary(uint32_t tick, uint8_t valid)
+{
+    s_frame_boundary = tick;
+    s_frame_trace = valid;
+}
 void OLED_RefreshFull(void) { refresh(0u, OLED_PAGES - 1u, 1u); }
 
 uint8_t (*OLED_Framebuffer(void))[OLED_W] { return s_buf; }

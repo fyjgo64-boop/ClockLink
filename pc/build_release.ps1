@@ -3,7 +3,7 @@ param(
     [string]$Cargo = 'cargo',
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build-desktop'),
     [string]$CoreExecutable,
-    [string]$FirmwarePackage = (Join-Path $PSScriptRoot '../release/ClockLink-1.7.1.clkfw'),
+    [string]$FirmwarePackage = (Join-Path $PSScriptRoot '../release/ClockLink-1.7.5.clkfw'),
     [string]$FirmwareLabel
 )
 

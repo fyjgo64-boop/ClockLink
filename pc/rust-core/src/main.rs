@@ -1,5 +1,6 @@
 mod board;
 mod courses;
+mod diagnostics;
 mod firmware;
 mod sim;
 mod term;
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
-use weather::Weather;
+use weather::{Location, Weather};
 
 #[derive(Deserialize)]
 struct Request {
@@ -54,7 +55,8 @@ enum Message {
         temporary: bool,
         result: Result<Book>,
     },
-    Weather(u64, Result<Weather>),
+    Weather(Option<u64>, Result<Weather>),
+    WeatherCities(u64, Result<Vec<Location>>),
     TimeReference(Result<time_ref::Reference>),
     InputError,
     End,
@@ -115,7 +117,7 @@ impl AutoClock {
         self.error = None;
     }
 
-    fn poll(&mut self, board: &mut Board, sender: &Sender<Message>) {
+    fn poll(&mut self, board: &mut Board, sender: &Sender<Message>, measuring: bool) {
         if board.snapshot.simulated {
             return;
         }
@@ -129,6 +131,10 @@ impl AutoClock {
             thread::spawn(move || {
                 let _ = sender.send(Message::TimeReference(time_ref::Reference::fetch()));
             });
+        }
+        if measuring {
+            self.phase = "observing";
+            return;
         }
         if self.phase == "synced"
             && (!board.snapshot.rtc_ok || board.snapshot.manual)
@@ -216,6 +222,9 @@ struct Engine {
     weather: Option<Weather>,
     import_running: bool,
     weather_running: bool,
+    weather_sent: Option<f64>,
+    weather_retry: Instant,
+    recording: Option<diagnostics::Recording>,
     failures: u8,
     last_settings: Instant,
     last_schedule: Instant,
@@ -229,6 +238,8 @@ impl Engine {
             json!({
                 "board": self.board.as_ref().map(|board| &board.snapshot),
                 "weather": self.weather,
+                "weather_synced": self.weather_sent,
+                "diagnostics": self.recording.as_ref().map(diagnostics::Recording::state),
                 "clock_sync": self.clock.state(),
                 "today": self.current_time().date().to_string(),
             }),
@@ -250,6 +261,7 @@ impl Engine {
             lessons.iter().map(|row| row.start).collect();
         Ok(json!({
             "source": book.source, "lead": lead, "temporary": self.sample_book.is_some(),
+            "fingerprint": if book.lessons.is_empty() { None } else { Some(term::fingerprint(book, lead)?) },
             "lessons": lessons, "reminders": reminders.len(), "capacity": courses::CAPACITY,
             "all_reminders": all_reminders.len(),
         }))
@@ -272,7 +284,78 @@ impl Engine {
         self.board.as_mut().context("请先连接板卡。")
     }
 
+    fn recording(&self) -> bool {
+        self.recording.as_ref().is_some_and(diagnostics::Recording::active)
+    }
+
+    fn mark(&mut self, kind: &str, data: Value) {
+        if let Some(recording) = self.recording.as_mut()
+            && let Err(error) = recording.mark(kind, data)
+        {
+            event("log", json!(format!("采集日志 · {error:#}")));
+        }
+    }
+
+    fn finish_recording(&mut self, reason: &str) -> Result<()> {
+        if let Some(recording) = self.recording.as_mut().filter(|recording| recording.active()) {
+            recording.stop(reason)?;
+            self.clock.pending = true;
+            self.clock.next_check = Instant::now();
+            event("log", json!("时序采集已结束，可以导出日志。"));
+        }
+        Ok(())
+    }
+
+    fn fetch_weather(&mut self, sender: &Sender<Message>, id: Option<u64>, location: Location) {
+        self.weather_running = true;
+        let sender = sender.clone();
+        thread::spawn(move || {
+            let name = location.name.clone();
+            let result = Weather::fetch(location).with_context(|| format!("更新{name}天气失败。"));
+            let _ = sender.send(Message::Weather(id, result));
+        });
+    }
+
+    fn automatic_weather(&mut self, sender: &Sender<Message>) {
+        if self.weather_running || Instant::now() < self.weather_retry {
+            return;
+        }
+        let today = self.clock.reference().map(time_ref::Reference::now).unwrap_or_else(courses::now).date().to_string();
+        if !self.board.as_ref().is_some_and(|board| {
+            !board.snapshot.simulated && board.snapshot.supports("WX") && board.snapshot.rtc_ok
+                && !board.snapshot.manual && board.snapshot.date == today
+        }) {
+            return;
+        }
+        let now = chrono::Utc::now().timestamp() as f64;
+        let fresh = self.weather.as_ref().filter(|weather| {
+            now - weather.fetched_at < 3.0 * 3600.0 && weather.days.len() == 7 && weather.days[0].date == today
+        });
+        if let Some(weather) = fresh {
+            if self.weather_sent != Some(weather.fetched_at) {
+                let board = self.board.as_mut().unwrap();
+                match weather.sync(board) {
+                    Ok(()) => {
+                        self.weather_sent = Some(weather.fetched_at);
+                        event("log", json!(format!("天气已自动同步 · {}",weather.location.name)));
+                    }
+                    Err(error) => {
+                        self.weather_retry = Instant::now() + Duration::from_secs(60);
+                        event("log", json!(format!("自动同步天气稍后重试 · {error}")));
+                    }
+                }
+            }
+        } else {
+            let location = self.weather.as_ref().map(|weather| weather.location.clone()).unwrap_or_default();
+            self.fetch_weather(sender, None, location);
+        }
+    }
+
     fn poll(&mut self, sender: &Sender<Message>) {
+        if self.recording.as_ref().is_some_and(|recording| recording.active() && recording.remaining() == 0) {
+            let _ = self.finish_recording("24h");
+            self.state();
+        }
         if self.board.is_none() {
             return;
         }
@@ -280,6 +363,7 @@ impl Engine {
         match sample {
             Ok(()) => {
                 self.failures = 0;
+                let measuring = self.recording();
                 let board = self.board.as_mut().unwrap();
                 if self.last_settings.elapsed() >= Duration::from_millis(900) {
                     if let Err(error) = board.settings() {
@@ -296,12 +380,19 @@ impl Engine {
                     }
                     self.last_schedule = Instant::now();
                 }
-                self.clock.poll(board, sender);
+                self.clock.poll(board, sender, measuring);
+                if let Some(recording) = self.recording.as_mut()
+                    && let Err(error) = recording.poll(board, self.clock.reference())
+                {
+                    event("log", json!(format!("暂未读到时序采样 · {error:#}")));
+                }
+                self.automatic_weather(sender);
                 self.state();
             }
             Err(error) => {
                 self.failures += 1;
                 if self.failures >= 3 {
+                    self.mark("disconnected", json!("serial"));
                     self.board = None;
                     self.clock.detach();
                     event("log", json!(format!("板卡连接中断：{error}")));
@@ -326,6 +417,9 @@ impl Engine {
                     self.state();
                     self.board = Some(Board::connect(port, simulated)?);
                     self.clock.attach(simulated);
+                    self.weather_sent = None;
+                    self.weather_retry = Instant::now();
+                    self.mark("connected", json!(port));
                 }
                 self.failures = 0;
                 self.last_settings = Instant::now();
@@ -334,26 +428,35 @@ impl Engine {
                 json!({ "port": port })
             }
             "disconnect" => {
+                self.mark("disconnected", json!("manual"));
                 self.board = None;
                 self.clock.detach();
                 self.state();
                 Value::Null
             }
             "firmware_update" => {
+                self.mark("firmware_update", json!("start"));
                 let image = firmware::Image::load(Path::new(req.text("path")?))?;
                 let board = self.board()?;
                 let device = firmware::Device::current(&board.snapshot.port);
                 firmware::transfer(board, &image, |done, total| {
-                    event("firmware", json!({ "phase": "write", "done": done, "total": total }));
+                    event(
+                        "firmware",
+                        json!({ "phase": "write", "done": done, "total": total }),
+                    );
                 })?;
                 self.board = None;
                 self.clock.detach();
                 self.state();
                 event("firmware", json!({ "phase": "restart" }));
-                let board = device.wait(image.crc, || event("firmware", json!({ "phase": "usb" })))?;
+                let board =
+                    device.wait(image.crc, || event("firmware", json!({ "phase": "usb" })))?;
                 let version = board.snapshot.info.get("FW").cloned().unwrap_or_default();
                 self.board = Some(board);
                 self.clock.attach(false);
+                self.weather_sent = None;
+                self.weather_retry = Instant::now();
+                self.mark("firmware_update", json!(version));
                 self.failures = 0;
                 self.last_settings = Instant::now();
                 self.last_schedule = Instant::now();
@@ -430,7 +533,8 @@ impl Engine {
                 } else {
                     2 // Keep uploads from the earlier desktop client readable.
                 };
-                let timetable = term::encode(&book, req.text("empty")?, days, per_page)?;
+                let timetable = term::encode(&book, req.text("empty")?, days, per_page,
+                    board.snapshot.supports("TERMZ"), board.snapshot.supports("NEXT"))?;
                 board.upload_term(&timetable, req.flag("replace"), |done, total| {
                     event("upload", json!({ "done": done, "total": total }));
                 })?;
@@ -439,6 +543,7 @@ impl Engine {
                 json!({
                     "count": timetable.keys, "days": timetable.days, "pages": timetable.frames,
                     "bytes": timetable.body.len() + 12, "term": true,
+                    "compressed": timetable.magic == term::PACKED_MAGIC,
                 })
             }
             "upload_day" => {
@@ -490,20 +595,57 @@ impl Engine {
                 self.state();
                 json!({ "count": count })
             }
-            "weather" => {
-                ensure!(!self.weather_running, "天气正在更新。");
-                self.weather_running = true;
+            "weather_cities" => {
+                let country = req.text("country_code")?.to_owned();
+                let query = req.text("query")?.to_owned();
                 let sender = sender.clone();
                 thread::spawn(move || {
-                    let _ = sender.send(Message::Weather(req.id, Weather::fetch()));
+                    let result = Location::search(&country, &query).context("搜索天气地点失败。");
+                    let _ = sender.send(Message::WeatherCities(req.id, result));
                 });
                 return Ok(None);
             }
+            "weather" => {
+                ensure!(!self.weather_running, "天气正在更新。");
+                let location = match req.args.get("location") {
+                    Some(value) => {
+                        serde_json::from_value(value.clone()).context("天气地点格式无效。")?
+                    }
+                    None => self
+                        .weather
+                        .as_ref()
+                        .map(|weather| weather.location.clone())
+                        .unwrap_or_default(),
+                };
+                self.fetch_weather(sender, Some(req.id), location);
+                return Ok(None);
+            }
             "sync_weather" => {
-                let weather = self.weather.clone().context("请先获取秦皇岛天气。")?;
+                let weather = self.weather.clone().context("请先获取所选地点的天气。")?;
                 weather.sync(self.board()?)?;
+                self.weather_sent = Some(weather.fetched_at);
                 self.board()?.settings()?;
                 self.state();
+                Value::Null
+            }
+            "diagnostics_start" => {
+                ensure!(!self.recording(), "时序采集已经开始。");
+                let board = self.board.as_ref().context("请先连接板卡。")?;
+                ensure!(board.snapshot.supports("TRACE"), "请升级到支持时序采集的固件。");
+                let recording = diagnostics::Recording::start(&self.data, board)?;
+                let result = recording.state();
+                self.recording = Some(recording);
+                self.state();
+                result
+            }
+            "diagnostics_stop" => {
+                self.finish_recording("manual")?;
+                self.state();
+                self.recording.as_ref().map(diagnostics::Recording::state).unwrap_or(Value::Null)
+            }
+            "diagnostics_mark" => {
+                ensure!(self.recording(), "请先开始采集。");
+                self.mark("operator", json!(req.text("label")?));
                 Value::Null
             }
             "control" => {
@@ -700,6 +842,9 @@ fn main() -> Result<()> {
         weather,
         import_running: false,
         weather_running: false,
+        weather_sent: None,
+        weather_retry: Instant::now(),
+        recording: None,
         failures: 0,
         last_settings: Instant::now(),
         last_schedule: Instant::now(),
@@ -714,7 +859,15 @@ fn main() -> Result<()> {
         match receiver.recv_timeout(timeout) {
             Ok(Message::Request(req)) => {
                 let id = req.id;
-                match engine.handle(req, &sender) {
+                let transfer = matches!(req.action.as_str(), "upload_term" | "upload_day" | "upload" | "clear_schedule");
+                if transfer {
+                    engine.mark("schedule_write_start", json!(req.action));
+                }
+                let result = engine.handle(req, &sender);
+                if transfer {
+                    engine.mark("schedule_write_end", json!({ "ok": result.is_ok() }));
+                }
+                match result {
                     Ok(Some(result)) => reply(id, Ok(result)),
                     Ok(None) => {}
                     Err(error) => reply(id, Err(error)),
@@ -725,18 +878,28 @@ fn main() -> Result<()> {
                 temporary,
                 result,
             }) => reply(id, engine.imported(temporary, result)),
+            Ok(Message::WeatherCities(id, result)) => reply(id, result.map(|places| json!(places))),
             Ok(Message::Weather(id, result)) => {
                 engine.weather_running = false;
                 match result {
                     Ok(weather) => {
-                        if let Ok(data) = serde_json::to_vec(&weather) {
-                            let _ = std::fs::write(engine.data.join("weather_cache.json"), data);
+                        if let Err(error) = weather.save(&engine.data.join("weather_cache.json")) {
+                            event("log", json!(format!("保存本机天气失败 · {error}")));
                         }
                         engine.weather = Some(weather);
                         engine.state();
-                        reply(id, Ok(Value::Null));
+                        if let Some(id) = id {
+                            reply(id, Ok(Value::Null));
+                        }
                     }
-                    Err(error) => reply(id, Err(error.context("更新秦皇岛天气失败。"))),
+                    Err(error) => {
+                        if let Some(id) = id {
+                            reply(id, Err(error));
+                        } else {
+                            engine.weather_retry = Instant::now() + Duration::from_secs(60);
+                            event("log", json!(format!("自动获取天气稍后重试 · {error:#}")));
+                        }
+                    }
                 }
             }
             Ok(Message::TimeReference(result)) => {
@@ -756,6 +919,7 @@ fn main() -> Result<()> {
             last_poll = Instant::now();
         }
     }
+    engine.finish_recording("app_closed")?;
     Ok(())
 }
 

@@ -52,8 +52,12 @@ uint8_t AppStore_Save(const AppStoreData *in);
 /* Match a dated minute against the newest committed course schedule.
  * Returns -1 on an SPI error so the caller can retry. */
 int8_t AppStore_CourseDue(uint32_t minute);
-/* Bitmap address for a real RTC date, or 0 / UINT32_MAX for missing / busy. */
+/* Frame reference for a real RTC date, or 0 / UINT32_MAX for missing / busy. */
 uint32_t AppStore_DayFrame(uint32_t date, uint32_t page);
+uint8_t AppStore_ReadDayFrame(uint32_t frame, uint8_t *pixels);
+/* Older desktop clients do not know which compressed slot is active. */
+uint8_t AppStore_AllowLegacyTermWrite(void);
 uint8_t AppStore_DayPages(void);
+uint16_t AppStore_NextCourse(uint32_t date, uint16_t minute, uint8_t *page);
 
 #endif /* APP_STORE_H */

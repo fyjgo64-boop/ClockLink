@@ -3,8 +3,8 @@ from pathlib import Path
 from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QTemporaryDir, QTimer, Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
-    QGridLayout, QHBoxLayout, QMessageBox, QProgressDialog,
-    QStackedWidget, QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QHBoxLayout, QMessageBox, QProgressDialog,
+    QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .artwork import Glass, Motion, RiseEffect, Sky
@@ -20,6 +20,7 @@ from .help_page import HelpPage
 from .style import WorkbenchCombo, button, label
 from .temperature import TemperatureCard
 from .timetable import TodayCard, day_in_beijing
+from .weather_settings import WeatherSettings
 
 
 class MainWindow(ChromeWindow):
@@ -33,6 +34,7 @@ class MainWindow(ChromeWindow):
         self.board = None
         self.weather = None
         self.connecting = False
+        self.manual_disconnect = False
         self.day_writing = False
         self.firmware_dialog = None
         self.motion = Motion(self)
@@ -73,9 +75,10 @@ class MainWindow(ChromeWindow):
         self.today = TodayCard(self.motion, self.open_courses, self.write_today)
         self.alarms = AlarmCard(self.motion, self.control, self.open_courses)
         self.faces = FaceCard(self.motion, self.control, self.report)
-        self.temperature = TemperatureCard(self.motion, self.backend, self.report)
+        self.temperature = TemperatureCard(self.motion, self.report)
         self.device = self.device_card()
         self.sounds = self.sound_card()
+        self.weather_settings = WeatherSettings(self.motion, self.backend, self.report)
         self.today.pages_changed.connect(self.faces.set_timetable)
         self.courses.preview_changed.connect(self.today.set_book)
         dashboard.addWidget(self.clock, 0, 0)
@@ -85,13 +88,24 @@ class MainWindow(ChromeWindow):
         self.pages.addWidget(self.alarms)
         self.pages.addWidget(self.temperature)
         settings = QWidget()
-        settings_layout = QHBoxLayout(settings)
+        settings_layout = QVBoxLayout(settings)
         settings_layout.setContentsMargins(0, 0, 0, 0)
         settings_layout.setSpacing(13)
+        device_settings = QHBoxLayout()
+        device_settings.setSpacing(13)
         for panel in (self.device, self.sounds):
-            panel.setMinimumHeight(316)
-            settings_layout.addWidget(panel, 1, Qt.AlignmentFlag.AlignTop)
-        self.pages.addWidget(settings)
+            device_settings.addWidget(panel, 1)
+        settings_layout.addLayout(device_settings)
+        settings_layout.addWidget(self.weather_settings)
+        settings_layout.addStretch()
+        settings_view = QScrollArea()
+        settings_view.setFrameShape(QFrame.Shape.NoFrame)
+        settings_view.setWidgetResizable(True)
+        settings_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        settings_view.viewport().setAutoFillBackground(False)
+        settings_view.setWidget(settings)
+        settings.setAutoFillBackground(False)
+        self.pages.addWidget(settings_view)
         self.firmware = FirmwarePage(self.motion, self.start_firmware)
         self.pages.addWidget(self.firmware)
         self.help = HelpPage(self.motion, self.open_course_help, self.courses.open_extension, self.report)
@@ -108,6 +122,9 @@ class MainWindow(ChromeWindow):
         self.calendar.timeout.connect(self.offline_date)
         self.calendar.start()
         QTimer.singleShot(0, self.backend.start)
+        self.usb_watch = QTimer(self, interval=3500)
+        self.usb_watch.timeout.connect(self.check_usb)
+        self.usb_watch.start()
 
     def centered(self, outer, margin, top=0):
         row = QHBoxLayout(outer)
@@ -192,8 +209,11 @@ class MainWindow(ChromeWindow):
         self.demo_button = button("模拟演示", self.start_demo, role="quiet")
         self.connect_button = button("连接设备", self.toggle_connection, primary=True)
         self.connect_button.setObjectName("connectBoard")
+        self.course_review = button("课表待同步", self.open_courses, role="quiet")
+        self.course_review.hide()
         row.addWidget(self.demo_button)
         row.addWidget(self.scan)
+        row.addWidget(self.course_review)
         row.addWidget(self.connect_button)
         return surface
 
@@ -244,7 +264,7 @@ class MainWindow(ChromeWindow):
 
     def device_card(self):
         surface = Glass(self.motion, "card", 3.4)
-        layout = box(surface)
+        layout = box(surface, 18, 9)
         heading = QHBoxLayout()
         heading.addWidget(label("板卡设置", "heading"))
         heading.addStretch()
@@ -312,8 +332,14 @@ class MainWindow(ChromeWindow):
     def core_stopped(self):
         self.connecting = False
         self.set_board(None, self.weather, {})
+        self.diagnostics.set_recording(None, False)
         self.status.setText("● Rust 核心已停止")
         self.report("Rust 核心已停止，请重新打开上位机。")
+
+    def check_usb(self):
+        if (self.backend.available and not self.demo and not self.manual_disconnect and not self.board
+                and not self.connecting and not self.firmware_dialog):
+            self.scan_ports(auto=True)
 
     def scan_ports(self, _checked=False, *, auto=False):
         def listed(ok, result):
@@ -334,8 +360,13 @@ class MainWindow(ChromeWindow):
             self.update_connection()
             if auto and self.demo:
                 self.start_demo()
-            elif auto and (self.auto_port or any(port["preferred"] for port in result)):
-                self.toggle_connection()
+            elif auto and not self.board:
+                known = [port["name"] for port in result
+                         if port["preferred"] or port["name"] == self.auto_port]
+                if known:
+                    if self.port_box.currentData() not in known:
+                        self.port_box.setCurrentIndex(self.port_box.findData(known[0]))
+                    self.toggle_connection()
         self.backend.call("ports", listed)
 
     def start_demo(self):
@@ -348,10 +379,12 @@ class MainWindow(ChromeWindow):
         if self.connecting or self.courses.writing or self.day_writing or self.firmware_dialog:
             return
         if self.board:
+            self.manual_disconnect = True
             self.connecting = True
             self.update_connection()
             self.backend.call("disconnect", self.connected)
         elif (port := self.port_box.currentData()):
+            self.manual_disconnect = False
             self.connecting = True
             self.update_connection()
             self.backend.call("connect", self.connected, port=port)
@@ -400,6 +433,8 @@ class MainWindow(ChromeWindow):
         if name == "state":
             self.today.set_date(data.get("today") or day_in_beijing())
             self.set_board(data["board"], data["weather"], data.get("clock_sync"))
+            board = data["board"]
+            self.diagnostics.set_recording(data.get("diagnostics"), bool(board and board["info"].get("TRACE") == "1"))
         elif name == "upload":
             self.courses.upload_progress(data)
         elif name == "firmware" and self.firmware_dialog:
@@ -425,7 +460,9 @@ class MainWindow(ChromeWindow):
         self.faces.set_state(state, weather)
         self.alarms.set_state(state)
         self.temperature.set_state(state, weather)
+        self.weather_settings.set_state(state, weather)
         self.courses.set_board(state)
+        self.course_review.setVisible(self.courses.has_changes())
         self.diagnostics.send.setEnabled(bool(state))
         capable = bool(state and state["info"].get("CTL") == "1")
         self.flash.setEnabled(capable)

@@ -37,7 +37,7 @@ const TODAY: FlashLayout = FlashLayout {
 const SEMESTER: FlashLayout = FlashLayout {
     start: TODAY.start - 2 * term::SLOT_BYTES,
     bank_bytes: term::SLOT_BYTES,
-    magic: b"TRM1",
+    magic: term::RAW_MAGIC,
     capacity: courses::CAPACITY,
 };
 pub const SCHEDULE_STORAGE_START: u32 = SEMESTER.start;
@@ -118,6 +118,7 @@ pub struct Snapshot {
     pub sound: u8,
     pub schedule_count: Option<usize>,
     pub term_loaded: bool,
+    pub course_fingerprint: Option<u32>,
 }
 
 impl Snapshot {
@@ -151,6 +152,7 @@ impl Snapshot {
             sound: 0,
             schedule_count: None,
             term_loaded: false,
+            course_fingerprint: None,
         }
     }
 
@@ -216,11 +218,13 @@ struct Slot {
     address: u32,
     count: usize,
     generation: u16,
+    magic: [u8; 4],
 }
 
 pub struct Board {
     link: Link,
     pub snapshot: Snapshot,
+    fingerprint_slot: Option<Slot>,
 }
 
 impl Board {
@@ -250,6 +254,7 @@ impl Board {
         let mut board = Self {
             link,
             snapshot: Snapshot::new(port.to_owned(), simulated),
+            fingerprint_slot: None,
         };
         // Disable streaming first so old unsolicited DATA lines cannot be taken as GET replies.
         ensure!(
@@ -396,29 +401,44 @@ impl Board {
     }
 
     fn read_flash(&mut self, address: u32, len: usize) -> Result<Vec<u8>> {
+        self.read_flash_region("SCH", address, len)
+    }
+
+    pub(crate) fn read_flash_region(&mut self, region: &str, address: u32, len: usize) -> Result<Vec<u8>> {
+        // The CDC bridge can truncate long hexadecimal replies. Keep each
+        // reply below its packet buffering limit, including during read-back.
+        const READ_BYTES: usize = 48;
+        let mut output = Vec::with_capacity(len);
+        while output.len() < len {
+            let offset = output.len();
+            let count = (len - offset).min(READ_BYTES);
+            output.extend(self.read_flash_chunk(region, address + offset as u32, count)?);
+        }
+        Ok(output)
+    }
+
+    fn read_flash_chunk(&mut self, region: &str, address: u32, len: usize) -> Result<Vec<u8>> {
         let prefix = "OK,EXT,R,";
-        let command = format!("SCH R {address:06X} {len:02X}");
+        let command = format!("{region} R {address:06X} {len:02X}");
         let mut read = || -> Result<Vec<u8>> {
             let response = self.request(&command, prefix)?;
             let hex = response
                 .strip_prefix(prefix)
-                .context("课表回读格式错误。")?;
+                .context("外置 Flash 回读格式错误。")?;
             ensure!(
                 hex.len() == len * 2 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()),
-                "课表回读长度错误。"
+                "外置 Flash 回读长度错误。"
             );
             (0..len)
                 .map(|index| Ok(u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16)?))
                 .collect()
         };
-        // A long CDC response can occasionally be truncated. Retrying a
-        // read preserves the existing record and the in-progress transfer.
-        read().or_else(|_| read())
+        read().or_else(|_| read()).or_else(|_| read())
     }
 
-    fn write_flash(&mut self, address: u32, values: &[u8]) -> Result<()> {
+    pub(crate) fn write_flash(&mut self, command: &str, address: u32, values: &[u8]) -> Result<()> {
         let hex: String = values.iter().map(|byte| format!("{byte:02X}")).collect();
-        self.request(&format!("SCH W {address:06X} {hex}"), "OK,EXT,W")?;
+        self.request(&format!("{command} W {address:06X} {hex}"), "OK,EXT,W")?;
         Ok(())
     }
 
@@ -426,11 +446,18 @@ impl Board {
         let mut selected: Option<Slot> = None;
         for address in [layout.start, layout.start + layout.bank_bytes] {
             let data = self.read_flash(address, HEADER)?;
+            let magic = data[..4].try_into()?;
+            let known = if layout.start == SEMESTER.start {
+                &magic == term::RAW_MAGIC
+                    || (&magic == term::PACKED_MAGIC && self.snapshot.supports("TERMZ"))
+            } else {
+                &magic == layout.magic
+            };
             let count = u16::from_le_bytes([data[4], data[5]]);
             let generation = u16::from_le_bytes([data[6], data[7]]);
             let inverse = u32::from_le_bytes(data[8..12].try_into()?);
             let expected = !((u32::from(generation) << 16) | u32::from(count));
-            if &data[..4] == layout.magic
+            if known
                 && usize::from(count) <= layout.capacity
                 && inverse == expected
                 && selected
@@ -440,6 +467,7 @@ impl Board {
                     address,
                     count: usize::from(count),
                     generation,
+                    magic,
                 });
             }
         }
@@ -452,12 +480,53 @@ impl Board {
         {
             self.snapshot.term_loaded = slot.count > 0;
             self.snapshot.schedule_count = Some(slot.count);
+            if self.fingerprint_slot != Some(slot) {
+                self.snapshot.course_fingerprint = None;
+                if slot.count > 0 && self.snapshot.supports("NEXT") {
+                    self.snapshot.course_fingerprint = self.read_course_fingerprint(slot)?;
+                }
+                self.fingerprint_slot = Some(slot);
+            }
             return Ok(slot.count);
         }
         let count = self.active(REMINDERS)?.map_or(0, |slot| slot.count);
         self.snapshot.term_loaded = false;
         self.snapshot.schedule_count = Some(count);
+        self.snapshot.course_fingerprint = None;
+        self.fingerprint_slot = None;
         Ok(count)
+    }
+
+    fn read_course_fingerprint(&mut self, slot: Slot) -> Result<Option<u32>> {
+        let meta = self.read_flash(slot.address + HEADER as u32, 12)?;
+        let word = |position| u16::from_le_bytes(meta[position..position + 2].try_into().unwrap()) as u32;
+        let graphics = 24 + 4 * slot.count as u32 + 2 * word(2);
+        let frames = word(4);
+        let archive = u32::from_le_bytes(meta[8..12].try_into()?);
+        let size = SEMESTER.bank_bytes;
+        if graphics > size || frames > 4096 {
+            return Ok(None);
+        }
+        let end = if &slot.magic == term::PACKED_MAGIC {
+            if graphics + 8 > size {
+                return Ok(None);
+            }
+            let table = self.read_flash(slot.address + graphics, 8)?;
+            let heads = u16::from_le_bytes(table[0..2].try_into()?) as u32;
+            let bodies = u16::from_le_bytes(table[2..4].try_into()?) as u32;
+            let payload = u32::from_le_bytes(table[4..8].try_into()?);
+            if heads > frames || bodies > frames || payload > size {
+                return Ok(None);
+            }
+            graphics + 8 + (if heads == 0 { 0 } else { 4 * frames }) + 4 * (heads + bodies + 1) + payload
+        } else {
+            graphics + DAY_FRAME_BYTES as u32 * frames
+        };
+        if end > size || archive > size - end || end + archive + 8 + 2 * frames > size {
+            return Ok(None);
+        }
+        let tag = self.read_flash(slot.address + end + archive, 8)?;
+        Ok((tag[..4] == *term::COURSE_META).then(|| u32::from_le_bytes(tag[4..8].try_into().unwrap())))
     }
 
     pub fn upload(
@@ -529,15 +598,19 @@ impl Board {
             self.snapshot.supports("TERM"),
             "当前固件不支持整学期离线课表。"
         );
+        ensure!(timetable.magic == term::RAW_MAGIC || self.snapshot.supports("TERMZ"),
+                "当前固件不支持压缩课表，请重新编码后下发。");
         let active = self.active(SEMESTER)?;
         let previous = match active {
             Some(slot) => slot.count,
             None => self.active(REMINDERS)?.map_or(0, |slot| slot.count),
         };
         ensure!(previous == 0 || allow_replace, "板卡已有课表，请确认更换。");
-        self.write_slot(SEMESTER, active, timetable.keys, &timetable.body, progress)?;
+        self.write_slot(FlashLayout { magic: timetable.magic, ..SEMESTER }, active, timetable.keys, &timetable.body, progress)?;
         self.snapshot.term_loaded = true;
         self.snapshot.schedule_count = Some(timetable.keys);
+        self.fingerprint_slot = None;
+        let _ = self.refresh_schedule();
         Ok(())
     }
 
@@ -550,6 +623,8 @@ impl Board {
         self.write_slot(SEMESTER, active, 0, &[0; 12], progress)?;
         self.snapshot.term_loaded = false;
         self.snapshot.schedule_count = Some(0);
+        self.snapshot.course_fingerprint = None;
+        self.fingerprint_slot = None;
         Ok(0)
     }
 
@@ -567,6 +642,11 @@ impl Board {
             layout.start
         };
         let generation = active.map_or(1, |slot| slot.generation.wrapping_add(1));
+        let command = if layout.start == SEMESTER.start && self.snapshot.supports("TERMZ") {
+            "TSC"
+        } else {
+            "SCH"
+        };
         let inverse = !((u32::from(generation) << 16) | count as u32);
         let mut body = Vec::with_capacity(8 + payload.len());
         body.extend((count as u16).to_le_bytes());
@@ -588,7 +668,7 @@ impl Board {
         progress(0, total);
         for sector in 0..sectors {
             let erase = address + sector * SECTOR;
-            self.request(&format!("SCH E {erase:06X}"), "OK,EXT,E")?;
+            self.request(&format!("{command} E {erase:06X}"), "OK,EXT,E")?;
             progress(sector as usize + 1, total);
         }
         ensure!(
@@ -597,7 +677,7 @@ impl Board {
         );
         for (index, chunk) in body.chunks(chunk_size).enumerate() {
             if chunk.iter().any(|&byte| byte != 0xff) {
-                self.write_flash(address + 4 + (index * chunk_size) as u32, chunk)?;
+                self.write_flash(command, address + 4 + (index * chunk_size) as u32, chunk)?;
             }
             progress(sectors as usize + index + 1, total);
         }
@@ -612,9 +692,10 @@ impl Board {
             address,
             count,
             generation,
+            magic: *layout.magic,
         };
         // The write may have succeeded even if its acknowledgement was lost.
-        let commit = self.write_flash(address, layout.magic);
+        let commit = self.write_flash(command, address, layout.magic);
         let actual = self.active(layout)?;
         if actual != Some(expected) {
             commit?;

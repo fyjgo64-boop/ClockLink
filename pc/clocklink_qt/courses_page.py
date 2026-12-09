@@ -296,6 +296,13 @@ class CoursesPage(QWidget):
     def supports_term(self):
         return bool(self.board and self.board["info"].get("TERM") == "1")
 
+    def has_changes(self):
+        fingerprint = self.preview.get("fingerprint")
+        return bool(self.supports_term() and self.board["info"].get("NEXT") == "1"
+                    and fingerprint is not None and not self.preview.get("temporary")
+                    and not self.writing and self.board.get("schedule_count") is not None
+                    and fingerprint != self.board.get("course_fingerprint"))
+
     def set_board(self, board):
         self.board = board
         if not board:
@@ -304,6 +311,8 @@ class CoursesPage(QWidget):
             self.count.setText("固件未提供课表存储")
         elif board["schedule_count"] is None:
             self.count.setText("板载提醒 · 待回读")
+        elif self.has_changes():
+            self.count.setText("课表待同步 · 请核对后下载")
         elif board.get("term_loaded"):
             self.count.setText(f"板载整学期课表 · {board['schedule_count']} 个提醒时刻")
         else:

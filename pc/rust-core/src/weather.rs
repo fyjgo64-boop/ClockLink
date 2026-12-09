@@ -2,10 +2,234 @@ use crate::{board::Board, courses};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::io::Write;
 use std::path::Path;
+use tempfile::NamedTempFile;
 
-const FORECAST: &str = "https://api.open-meteo.com/v1/forecast?latitude=39.94&longitude=119.60&current=temperature_2m,relative_humidity_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean&timezone=Asia%2FShanghai&forecast_days=7";
-const AIR: &str = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=39.94&longitude=119.60&current=us_aqi&timezone=Asia%2FShanghai";
+// Daily forecast dates follow the same calendar as the board RTC.
+const FORECAST: &str = "https://api.open-meteo.com/v1/forecast?current=temperature_2m,relative_humidity_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean&timezone=Asia%2FShanghai&forecast_days=7";
+const AIR: &str =
+    "https://air-quality-api.open-meteo.com/v1/air-quality?current=us_aqi&timezone=Asia%2FShanghai";
+const GEOCODER: &str = "https://geocoding-api.open-meteo.com/v1/search";
+const SIMPLIFIED_CHINESE: u32 = 0x0200_0000;
+const TRADITIONAL_CHINESE: u32 = 0x0400_0000;
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Location {
+    pub name: String,
+    pub country_code: String,
+    #[serde(default)]
+    pub province: String,
+    pub city: String,
+    #[serde(default)]
+    pub district: String,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+impl Default for Location {
+    fn default() -> Self {
+        Self {
+            name: "秦皇岛市".into(),
+            country_code: "CN".into(),
+            province: "河北省".into(),
+            city: "秦皇岛市".into(),
+            district: String::new(),
+            latitude: 39.94,
+            longitude: 119.60,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct SearchResponse {
+    #[serde(default)]
+    results: Vec<GeocodedPlace>,
+}
+
+#[derive(Deserialize)]
+struct GeocodedPlace {
+    name: String,
+    country_code: Option<String>,
+    admin1: Option<String>,
+    admin2: Option<String>,
+    admin3: Option<String>,
+    feature_code: String,
+    latitude: f64,
+    longitude: f64,
+}
+
+impl Location {
+    fn validate(&self) -> Result<()> {
+        validate_country(&self.country_code)?;
+        ensure!(
+            !self.name.trim().is_empty() && !self.city.trim().is_empty(),
+            "请选择有效的天气地点。"
+        );
+        ensure!(
+            (-90.0..=90.0).contains(&self.latitude) && (-180.0..=180.0).contains(&self.longitude),
+            "天气地点坐标无效。"
+        );
+        Ok(())
+    }
+
+    pub fn search(country_code: &str, query: &str) -> Result<Vec<Self>> {
+        validate_country(country_code)?;
+        let query = query.trim();
+        ensure!(
+            (2..=100).contains(&query.chars().count()),
+            "请输入 2 至 100 个字符的地名。"
+        );
+        let client = courses::client()?.build()?;
+        let lookup = |name: &str| -> Result<Vec<Location>> {
+            let response: SearchResponse = client
+                .get(GEOCODER)
+                .query(&[
+                    ("name", name),
+                    ("countryCode", country_code),
+                    ("language", "zh"),
+                    ("count", "50"),
+                ])
+                .send()?
+                .error_for_status()?
+                .json()?;
+            Ok(response
+                .results
+                .into_iter()
+                .filter_map(|place| place.location(country_code))
+                .collect())
+        };
+        let locations = lookup(query)?;
+        if locations.is_empty() {
+            let alternate = map_chinese(query, TRADITIONAL_CHINESE);
+            if alternate != query {
+                return lookup(&alternate);
+            }
+        }
+        Ok(locations)
+    }
+}
+
+impl GeocodedPlace {
+    fn location(self, country_code: &str) -> Option<Location> {
+        if self.country_code.as_deref() != Some(country_code) {
+            return None;
+        }
+        let simplified = |text: String| map_chinese(&text, SIMPLIFIED_CHINESE);
+        let name = simplified(self.name);
+        let (city, district) = match self.feature_code.as_str() {
+            "PPLX" | "ADM3" | "ADM4" => {
+                let city = self
+                    .admin3
+                    .map(simplified)
+                    .filter(|parent| parent != &name)
+                    .or_else(|| self.admin2.map(simplified).filter(|parent| parent != &name));
+                match city {
+                    Some(city) => (city, name.clone()),
+                    None => (name.clone(), String::new()),
+                }
+            }
+            code if code.starts_with("PPL") || matches!(code, "ADM1" | "ADM2") => {
+                (name.clone(), String::new())
+            }
+            _ => return None,
+        };
+        let location = Location {
+            name,
+            country_code: country_code.into(),
+            province: self.admin1.map(simplified).unwrap_or_default(),
+            city,
+            district,
+            latitude: self.latitude,
+            longitude: self.longitude,
+        };
+        location.validate().ok().map(|_| location)
+    }
+}
+
+#[cfg(windows)]
+fn map_chinese(text: &str, flags: u32) -> String {
+    use std::{ffi::c_void, ptr};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LCMapStringEx(
+            locale: *const u16,
+            flags: u32,
+            source: *const u16,
+            length: i32,
+            target: *mut u16,
+            capacity: i32,
+            version: *const c_void,
+            reserved: *const c_void,
+            sort_handle: isize,
+        ) -> i32;
+    }
+
+    if text.is_ascii() {
+        return text.to_owned();
+    }
+    let locale = [
+        b'z' as u16,
+        b'h' as u16,
+        b'-' as u16,
+        b'C' as u16,
+        b'N' as u16,
+        0,
+    ];
+    let input: Vec<_> = text.encode_utf16().collect();
+    let Ok(length) = i32::try_from(input.len()) else {
+        return text.to_owned();
+    };
+    // The source length excludes the terminator. First ask Windows for the output size.
+    let required = unsafe {
+        LCMapStringEx(
+            locale.as_ptr(),
+            flags,
+            input.as_ptr(),
+            length,
+            ptr::null_mut(),
+            0,
+            ptr::null(),
+            ptr::null(),
+            0,
+        )
+    };
+    if required <= 0 {
+        return text.to_owned();
+    }
+    let mut converted = vec![0; required as usize];
+    let written = unsafe {
+        LCMapStringEx(
+            locale.as_ptr(),
+            flags,
+            input.as_ptr(),
+            length,
+            converted.as_mut_ptr(),
+            required,
+            ptr::null(),
+            ptr::null(),
+            0,
+        )
+    };
+    if written == required {
+        return String::from_utf16(&converted).unwrap_or_else(|_| text.to_owned());
+    }
+    text.to_owned()
+}
+
+#[cfg(not(windows))]
+fn map_chinese(text: &str, _flags: u32) -> String {
+    text.to_owned()
+}
+
+fn validate_country(code: &str) -> Result<()> {
+    ensure!(
+        code.len() == 2 && code.bytes().all(|letter| letter.is_ascii_uppercase()),
+        "请选择有效的国家或地区。"
+    );
+    Ok(())
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Day {
@@ -18,6 +242,8 @@ pub struct Day {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Weather {
+    #[serde(default)]
+    pub location: Location,
     pub temp_c: i8,
     pub humidity: u8,
     pub kind: u8,
@@ -43,9 +269,28 @@ impl Weather {
         serde_json::from_value(weather).ok()
     }
 
-    pub fn fetch() -> Result<Self> {
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let directory = path.parent().context("天气缓存路径无效。")?;
+        let mut temp = NamedTempFile::new_in(directory)?;
+        serde_json::to_writer(&mut temp, self)?;
+        temp.flush()?;
+        temp.persist(path).context("无法保存本机天气。")?;
+        Ok(())
+    }
+
+    pub fn fetch(location: Location) -> Result<Self> {
+        location.validate()?;
         let client = courses::client()?.build()?;
-        let data: Value = client.get(FORECAST).send()?.error_for_status()?.json()?;
+        let coordinates = [
+            ("latitude", location.latitude),
+            ("longitude", location.longitude),
+        ];
+        let data: Value = client
+            .get(FORECAST)
+            .query(&coordinates)
+            .send()?
+            .error_for_status()?
+            .json()?;
         let temp_c = temp(&data["current"]["temperature_2m"])?;
         let humidity = number(&data["current"]["relative_humidity_2m"])?.clamp(0, 100) as u8;
         let kind = icon(data["current"]["weather_code"].as_u64());
@@ -65,6 +310,7 @@ impl Weather {
         }
         let aqi = client
             .get(AIR)
+            .query(&coordinates)
             .timeout(std::time::Duration::from_secs(5))
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
@@ -74,6 +320,7 @@ impl Weather {
             .filter(|value| (0.0..=500.0).contains(value))
             .map(|value| value.round() as u16);
         Ok(Self {
+            location,
             temp_c,
             humidity,
             kind,

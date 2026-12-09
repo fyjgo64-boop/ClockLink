@@ -20,7 +20,7 @@ def bundled_firmware_path():
     resources, _runtime = desktop_paths()
     if getattr(sys, "frozen", False):
         return resources / "firmware" / "ClockLink.clkfw"
-    return resources.parent / "release" / "ClockLink-1.7.1.clkfw"
+    return resources.parent / "release" / "ClockLink-1.7.5.clkfw"
 
 
 def bundled_firmware_name(path):

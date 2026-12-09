@@ -11,6 +11,7 @@
 #include "main.h"
 #include "tim.h"
 #include "app_buzzer.h"
+#include "app_clock.h"
 
 #define BUZZER_TIMER_HZ    1000000u   /* 72MHz / (71+1) */
 #define CLICK_WINDOW_MS   100u
@@ -243,6 +244,7 @@ void Buzzer_Tick(uint32_t now_ms, uint8_t ringing, uint8_t sound,
         if (changed && age < CLICK_WINDOW_MS && now_ms - s_last_click_ms >= CLICK_MIN_GAP_MS) {
             s_last_click_ms = now_ms;
             play_click();
+            AppTiming_Mark(second_at_ms, HAL_GetTick(), 0u);
         } else if (!(TIM2->CR1 & TIM_CR1_OPM)) set_tone(0u);
     } else set_tone(chime);
 }

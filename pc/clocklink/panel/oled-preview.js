@@ -270,16 +270,24 @@
       const wx = value.weather;
       if (wx?.days?.length === 7 && (value.forecastDay ?? 0) < 7) {
         const forecastDate = wx.date || wx.days[0]?.date || (value.valid ? value.date : "");
+        const cached = !value.valid || forecastDate !== value.date;
         let top = cardTop - offset % cardHeight;
         for (let day = Math.floor(offset / cardHeight); top < cardTop + cardHeight; day = (day + 1) % 7, top += cardHeight) {
           const forecast = wx.days[day];
-          write(49, top + 1, dayLabel(forecastDate, day));
+          const date = dayLabel(forecastDate, day);
+          if (cached) {
+            const label = `${date} ${cn.cached}`;
+            write((128 - textWidth(label)) >> 1, top, label);
+          } else {
+            write(49, top + 1, date);
+          }
           write(4, top + 1, cn.low);
           right(124, top + 1, cn.high);
           weatherIcon(frame, 52, top + 10, forecast.kind);
           const low = String(forecast.low), high = String(forecast.high);
-          drawValue(frame, 27 - 8 * low.length, top + 13, low, 14, 28, font);
-          drawValue(frame, 103 - 8 * high.length, top + 13, high, 14, 28, font);
+          drawValue(frame, 26 - 8 * low.length, top + 13, low, forecast.low < -9 ? 11 : 14, 28, font);
+          drawValue(frame, 104 - 8 * high.length, top + 13, high, forecast.high < -9 ? 11 : 14, 28, font);
+          center(64, top + 31, cn[`wx_kind_${forecast.kind}`] || "--");
         }
         clipCards(frame, rule);
         const dayIndex = Math.round(offset / cardHeight) % 7;
@@ -296,10 +304,6 @@
           if (swapped) right(127, 3, heading);
           else write(1, 3, heading);
         } else title(heading);
-        const label = !value.valid || forecastDate !== value.date ?
-          (value.english ? "Old" : cn.cached) : cn.celsius;
-        rect(frame, 51, 50, 26, 12, 0);
-        write((128 - textWidth(label)) >> 1, 50, label);
         if (phase < 0) {
           for (let day = 0; day < 7; day++) rect(frame, 39 + day * 8, 63, 2, 1);
           const marker = Math.round(offset * 8 / cardHeight);

@@ -75,15 +75,12 @@ class Plot(QWidget):
 
 
 class TemperatureCard(Glass):
-    def __init__(self, motion, backend, report):
+    def __init__(self, motion, report):
         super().__init__(motion, "card", 6.2)
-        self.backend = backend
         self.report = report
         self.history = deque(maxlen=1200)
         self.last = None
         self.port = None
-        self.state = None
-        self.weather_pending = False
         layout = box(self)
         head = QHBoxLayout()
         head.addWidget(label("室内温度", "heading"))
@@ -112,12 +109,10 @@ class TemperatureCard(Glass):
         footer.addWidget(self.export_button)
         layout.addLayout(footer)
         layout.addWidget(rule())
-        weather = QHBoxLayout()
-        self.outdoor = label("室外 秦皇岛 · 等待更新", "accent")
-        weather.addWidget(self.outdoor, 1)
-        self.update_weather = button("刷新", self.refresh_weather, role="quiet")
-        weather.addWidget(self.update_weather)
-        layout.addLayout(weather)
+        self.outdoor = label("室外天气 · 等待更新", "accent")
+        self.outdoor.setTextFormat(Qt.TextFormat.PlainText)
+        self.outdoor.setWordWrap(True)
+        layout.addWidget(self.outdoor)
         self.set_range(120)
 
     def set_range(self, seconds):
@@ -136,7 +131,6 @@ class TemperatureCard(Glass):
         self.plot.update()
 
     def set_state(self, state, weather):
-        self.state = state
         port = state["port"] if state else None
         if self.port != port:
             self.port = port
@@ -152,35 +146,15 @@ class TemperatureCard(Glass):
         else:
             self.temperature.setText("--.- °C")
         self.render()
-        self.update_weather.setEnabled(self.backend.available and not self.weather_pending)
-        if self.weather_pending:
-            self.outdoor.setText("室外 秦皇岛 · 正在更新")
-        elif weather:
+        if weather:
             aqi = f" · AQI {weather['aqi']}" if weather.get("aqi") is not None else ""
+            name = weather.get("location", {}).get("name", "秦皇岛市")
             stamp = dt.datetime.fromtimestamp(weather["fetched_at"], tz=dt.timezone(dt.timedelta(hours=8)))
-            self.outdoor.setText(f"室外 秦皇岛 · {weather['temp_c']} °C · 湿度 {weather['humidity']}%{aqi}")
+            self.outdoor.setText(f"室外 {name} · {weather['temp_c']} °C · 湿度 {weather['humidity']}%{aqi}")
             self.outdoor.setToolTip(f"上次获取 {stamp:%m-%d %H:%M}")
         else:
-            self.outdoor.setText("室外 秦皇岛 · 等待更新")
-
-    def refresh_weather(self):
-        self.weather_pending = True
-        self.update_weather.setEnabled(False)
-        self.outdoor.setText("室外 秦皇岛 · 正在更新")
-        self.backend.call("weather", self.weather_done)
-
-    def weather_done(self, ok, result):
-        self.weather_pending = False
-        self.update_weather.setEnabled(self.backend.available)
-        if ok and self.state and self.state["info"].get("WX") == "1":
-            self.backend.call("sync_weather", self.sync_done)
-        elif ok:
-            self.report("秦皇岛天气已更新。")
-        else:
-            self.report(str(result))
-
-    def sync_done(self, ok, result):
-        self.report("天气已更新并同步到板卡。" if ok else str(result))
+            self.outdoor.setText("室外天气 · 等待更新")
+            self.outdoor.setToolTip("")
 
     def export(self):
         path, _ = QFileDialog.getSaveFileName(self, "导出温度曲线", "clocklink.csv", "CSV (*.csv)")

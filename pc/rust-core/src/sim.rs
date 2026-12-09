@@ -109,7 +109,7 @@ impl Simulator {
         let parts: Vec<_> = command.split_ascii_whitespace().collect();
         let response = match parts.as_slice() {
             ["PING"] => "OK,PONG,ClockLink1".into(),
-            ["INFO"] => "INFO,FW=1.6,MCU=SIM,CTL=1,FACE=1,WX=1,WXK=9,FONTS=10,TONES=3,BROWSE=1,SCROLL=3,DIALS=3,SCHED=1,AUDIO=1,DAY=1,TERM=1".into(),
+            ["INFO"] => "INFO,FW=1.6,MCU=SIM,CTL=1,FACE=1,WX=1,WXK=9,FONTS=10,TONES=3,BROWSE=1,SCROLL=3,DIALS=3,SCHED=1,AUDIO=1,DAY=1,TERM=1,TERMZ=1".into(),
             ["GET"] => format!("DATA,{},{},235,1,1,{}", clock.date(), clock.format("%H:%M:%S"), self.led),
             ["STATUS"] => format!("STATUS,{},{:02},{},{},{},{},1", remaining.0, remaining.1,
                 self.flash, self.format, self.led, self.led),
@@ -179,7 +179,7 @@ impl Simulator {
             ["WEATHER", temp, humidity, ..] => format!("OK,WEATHER,{temp},{humidity}"),
             ["WXD", day, ..] => format!("OK,WXD,{day}"),
             ["WXCOMMIT"] => "OK,WXCOMMIT".into(),
-            ["SCH", "E", address] => {
+            ["SCH" | "TSC", "E", address] => {
                 let offset = Self::offset(address)?;
                 ensure!(offset % 4096 == 0, "模拟课表擦除地址无效。");
                 self.flash_memory[offset..offset + 4096].fill(0xff);
@@ -192,7 +192,7 @@ impl Simulator {
                 let data: String = self.flash_memory[offset..offset + count].iter().map(|byte| format!("{byte:02X}")).collect();
                 format!("OK,EXT,R,{data}")
             }
-            ["SCH", "W", address, data] => {
+            ["SCH" | "TSC", "W", address, data] => {
                 let offset = Self::offset(address)?;
                 let count = data.len() / 2;
                 ensure!(data.is_ascii() && data.len() % 2 == 0 && count <= TERM_CHUNK && offset + count <= self.flash_memory.len(),

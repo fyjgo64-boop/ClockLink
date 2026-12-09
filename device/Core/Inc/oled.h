@@ -32,6 +32,7 @@ uint8_t OLED_CanRefresh(void);   /* 显示任务轮询完成状态并处理总�
 void OLED_Clear(void);                /* 全黑 */
 void OLED_Fill(uint8_t color);        /* 全白/全黑 */
 void OLED_Refresh(void);              /* 通过 DMA 提交变化的窗口 */
+void OLED_TimingBoundary(uint32_t tick, uint8_t valid);
 void OLED_RefreshFull(void);          /* 转场时以一个 DMA 数据事务提交完整新帧 */
 uint8_t (*OLED_Framebuffer(void))[OLED_W]; /* CPU 绘制区，DMA 不读取此区 */
 void OLED_CopyFrame(uint8_t frame[OLED_PAGES][OLED_W]);

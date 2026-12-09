@@ -1,10 +1,10 @@
 # ClockLink 版本索引
 
-当前交付为 Windows 上位机 1.7.3，配套 STM32 APP 1.7.1。
+本工程为 Windows 上位机 1.7.7，配套 STM32 APP 1.7.5。下表列出已归档的发布版本。
 
 | 发布标签 | 项目 | 产物范围 |
 | --- | --- | --- |
-| [v1.7.3](https://github.com/fyjgo64-boop/ClockLink/releases/tag/v1.7.3) | 当前版本 | Windows 上位机 1.7.3，STM32 APP 1.7.1。 |
+| [v1.7.3](https://github.com/fyjgo64-boop/ClockLink/releases/tag/v1.7.3) | Windows 上位机 1.7.3 | 配套 STM32 APP 1.7.1。 |
 | [v1.7.2](https://github.com/fyjgo64-boop/ClockLink/releases/tag/v1.7.2) | Windows 上位机 1.7.2 | 配套 STM32 APP 仍为 1.7.1。 |
 | [v1.7.1](https://github.com/fyjgo64-boop/ClockLink/releases/tag/v1.7.1) | ClockLink 1.7.1 | Windows 上位机 1.7.1 和配套 STM32 APP 1.7.1。 |
 | [v1.7.0](https://github.com/fyjgo64-boop/ClockLink/releases/tag/v1.7.0) | ClockLink 1.7 | 原件版本名为 1.7。包含 Bootloader、Windows 上位机、CLKFW 和导出工具。 |

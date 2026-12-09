@@ -13,13 +13,17 @@ const APP_BASE: u32 = 0x0800_2000;
 const APP_LIMIT: usize = 56 * 1024;
 const BOARD_ID: u32 = 0x103c8;
 const CHUNK: usize = 64;
+const ASSET_BASE: u32 = 0x002000;
+const FONT_BANK_BASE: u32 = 0x152000;
+const FONT_MAGIC: &[u8; 8] = b"CLKLFNT2";
+const FONT_BANK: &[u8; 4888] = include_bytes!("../assets/clocklink-font-bank.bin");
 
 pub struct Image {
     bytes: Vec<u8>,
     pub crc: u32,
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = u32::MAX;
     for &byte in bytes {
         crc ^= u32::from(byte);
@@ -71,6 +75,9 @@ pub fn transfer(board: &mut Board, image: &Image, mut progress: impl FnMut(usize
             && board.snapshot.info.get("MCU").is_some_and(|value| value == "STM32F103C8"),
         "此设备需要先通过板载 SWD 安装 ClockLink Bootloader。"
     );
+    if image.bytes.windows(FONT_MAGIC.len()).any(|marker| marker == FONT_MAGIC) {
+        prepare_font_bank(board).context("写入配套数字字体失败。")?;
+    }
     let total = image.bytes.len();
     let timeout = Duration::from_millis(1800);
     let begin = format!("FW B {total:08X} {:08X}", image.crc);
@@ -107,6 +114,57 @@ pub fn transfer(board: &mut Board, image: &Image, mut progress: impl FnMut(usize
         }
     }
     bail!("板卡拒绝提交升级。旧应用仍可正常使用。")
+}
+
+fn prepare_font_bank(board: &mut Board) -> Result<()> {
+    let header = board.read_flash_region("EXT", ASSET_BASE, 12)?;
+    if &header[..4] == b"CLAF" && header[4..6] == [1, 0] && (1..=15).contains(&header[6]) {
+        let total = u32::from_le_bytes(header[8..12].try_into()?);
+        for index in 0..u32::from(header[6]) {
+            let entry = board.read_flash_region("EXT", ASSET_BASE + 12 + 16 * index, 16)?;
+            let offset = u32::from_le_bytes(entry[4..8].try_into()?);
+            let length = u32::from_le_bytes(entry[8..12].try_into()?);
+            if &entry[..4] == b"FNT3" && length == 4880 && offset >= 256
+                && offset.checked_add(length).is_some_and(|end| end <= total)
+                && total <= 0x154000 - ASSET_BASE
+            {
+                let expected = u32::from_le_bytes(entry[12..16].try_into()?);
+                let fonts = read_assets(board, ASSET_BASE + offset, length as usize)?;
+                if crc32(&fonts) == expected {
+                    return Ok(());
+                }
+            }
+        }
+        ensure!(total <= FONT_BANK_BASE - ASSET_BASE, "现有资源覆盖了备用字体区。");
+    }
+    let existing = read_assets(board, FONT_BANK_BASE, FONT_BANK.len())?;
+    if existing == FONT_BANK {
+        return Ok(());
+    }
+    ensure!(existing.iter().zip(FONT_BANK).all(|(old, new)| old & new == *new),
+            "备用字体区已有其他数据。");
+
+    // Program and verify complete records before publishing the bank marker.
+    let first = FONT_MAGIC.len();
+    for (index, chunk) in FONT_BANK[first..].chunks(CHUNK).enumerate() {
+        let offset = first + index * CHUNK;
+        if existing[offset..offset + chunk.len()] != *chunk {
+            board.write_flash("EXT", FONT_BANK_BASE + offset as u32, chunk)?;
+        }
+    }
+    ensure!(read_assets(board, FONT_BANK_BASE + first as u32, FONT_BANK.len() - first)? == FONT_BANK[first..],
+            "备用字体回读不一致。");
+    board.write_flash("EXT", FONT_BANK_BASE, FONT_MAGIC)?;
+    ensure!(board.read_flash_region("EXT", FONT_BANK_BASE, first)? == FONT_MAGIC, "备用字体提交失败。");
+    Ok(())
+}
+
+fn read_assets(board: &mut Board, base: u32, length: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(length);
+    for offset in (0..length).step_by(CHUNK) {
+        bytes.extend(board.read_flash_region("EXT", base + offset as u32, CHUNK.min(length - offset))?);
+    }
+    Ok(bytes)
 }
 
 pub struct Device {

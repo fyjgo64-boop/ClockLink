@@ -40,6 +40,7 @@ a = Analysis(
     datas=[
         (str(pc / "clocklink" / "panel"), "clocklink/panel"),
         (str(pc / "clocklink_qt" / "help_assets"), "clocklink_qt/help_assets"),
+        (str(pc / "weather_data"), "weather_data"),
         (str(pyside / "translations" / "qtbase_zh_CN.qm"), "PySide6/translations"),
         (str(firmware), "firmware"),
         (str(firmware.with_name("firmware-name.txt")), "firmware"),

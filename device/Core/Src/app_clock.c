@@ -9,6 +9,9 @@ static AppClock_t rtc;
 static DS1302_Time_t queued;
 static uint8_t pending, syncing, manual;
 static uint32_t manual_seconds, manual_tick;
+#define TIMING_CAPACITY 64u
+static AppTiming timing[TIMING_CAPACITY];
+static uint32_t timing_head;
 
 static uint16_t year_days(uint16_t year)
 {
@@ -73,13 +76,53 @@ uint8_t AppClock_SetFromRtc(const DS1302_Time_t *t, uint8_t running)
     uint8_t changed = (uint8_t)(syncing || rtc.rtc_ok != running ||
                        rtc.year != t->year || rtc.month != t->month || rtc.day != t->day ||
                        rtc.hour != t->hour || rtc.minute != t->minute || rtc.second != t->second);
-    if (changed) rtc.second_at_ms = now;
+    if (changed) {
+        rtc.second_at_ms = now;
+        if (running && !manual) {
+            AppTiming *sample = &timing[timing_head++ % TIMING_CAPACITY];
+            sample->rtc_second = encode_day(t->year, t->month, t->day) * DAY_SECONDS +
+                                 (uint32_t)t->hour * 3600u + t->minute * 60u + t->second;
+            sample->tick_ms = now;
+            sample->click_ms = sample->oled_ms = UINT16_MAX;
+        }
+    }
     rtc.year = t->year; rtc.month = t->month; rtc.day = t->day;
     rtc.week = (uint8_t)((t->week >= 1u && t->week <= 7u) ? t->week - 1u : 0u);
     rtc.hour = t->hour; rtc.minute = t->minute; rtc.second = t->second;
     rtc.rtc_ok = running;
     taskEXIT_CRITICAL();
     return changed;
+}
+
+void AppTiming_Mark(uint32_t boundary, uint32_t now, uint8_t oled)
+{
+    uint32_t elapsed = now - boundary;
+    if (elapsed >= 1000u) return;
+    taskENTER_CRITICAL();
+    if (timing_head && rtc.rtc_ok && !manual) {
+        AppTiming *sample = &timing[(timing_head - 1u) % TIMING_CAPACITY];
+        uint16_t *delay = oled ? &sample->oled_ms : &sample->click_ms;
+        if (sample->tick_ms == boundary && *delay == UINT16_MAX) *delay = (uint16_t)elapsed;
+    }
+    taskEXIT_CRITICAL();
+}
+
+uint8_t AppTiming_Read(uint32_t *cursor, uint32_t *now, AppTiming samples[APP_TIMING_BATCH])
+{
+    taskENTER_CRITICAL();
+    uint32_t head = timing_head;
+    uint32_t end = head ? head - 1u : 0u; /* Give the newest second time to finish. */
+    uint32_t first = head > TIMING_CAPACITY ? head - TIMING_CAPACITY : 0u;
+    uint8_t count = 0u;
+    if (*cursor > end) *cursor = end;
+    if (*cursor < first) *cursor = first;
+    *now = HAL_GetTick();
+    while (count < APP_TIMING_BATCH && *cursor + count < end) {
+        samples[count] = timing[(*cursor + count) % TIMING_CAPACITY];
+        ++count;
+    }
+    taskEXIT_CRITICAL();
+    return count;
 }
 
 void AppClock_Get(AppClock_t *out)

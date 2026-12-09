@@ -31,4 +31,13 @@ uint8_t AppClock_TakeQueuedTime(DS1302_Time_t *out);
 void AppClock_FinishSync(uint8_t verified);
 uint8_t AppClock_SetManual(uint8_t hour, uint8_t minute, uint8_t second);
 uint8_t AppClock_RestoreReal(void);
+
+#define APP_TIMING_BATCH 3u
+typedef struct {
+    uint32_t rtc_second; /* Local calendar seconds since 2000-01-01. */
+    uint32_t tick_ms;
+    uint16_t click_ms, oled_ms; /* Delays from tick_ms. UINT16_MAX means absent. */
+} AppTiming;
+void AppTiming_Mark(uint32_t boundary, uint32_t now, uint8_t oled);
+uint8_t AppTiming_Read(uint32_t *cursor, uint32_t *now, AppTiming samples[APP_TIMING_BATCH]);
 #endif

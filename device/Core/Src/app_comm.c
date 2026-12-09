@@ -15,9 +15,9 @@
 #include "fw_update.h"
 
 #ifdef FW_FACTORY_IMAGE
-#define FW_VERSION "1.7.1-factory"
+#define FW_VERSION "1.7.5-factory"
 #else
-#define FW_VERSION "1.7.1"
+#define FW_VERSION "1.7.5"
 #endif
 
 #define RX_MASK 255u
@@ -65,7 +65,7 @@ void USART2_IRQHandler(void)
             rx_buffer[rx_head] = rx_one;
             rx_head = next;
         } else {
-            rx_dropped++;            /* 缓冲满：丢弃新字节，由 RXDROP 上报 */
+            rx_dropped++;            /* 缓冲满：丢弃新字节，由 INFO LINK 上报 */
         }
     }
 }
@@ -330,9 +330,14 @@ static void handle_external(const char *s, uint8_t course)
     size_t n;
     uint8_t data[FLASH_CHUNK];
     uint32_t addr;
-    uint32_t end = course ? W25Q_CAPACITY : FW_STAGE_BASE;
+    uint32_t end = course == 2u ? W25Q_DAY_BASE : (course ? W25Q_CAPACITY : FW_STAGE_BASE);
     if (len < 8u || s[1] != ' ' || !read_hex(s + 2, 6u, &addr)) goto invalid;
     if (addr < (course ? W25Q_TERM_BASE : CLOCK_ASSET_BASE) || addr >= end) goto invalid;
+    if (course == 1u && addr < W25Q_DAY_BASE && (s[0] == 'E' || s[0] == 'W') &&
+        !AppStore_AllowLegacyTermWrite()) {
+        send_line("ERR,TERM_FORMAT\r\n");
+        return;
+    }
     if (s[0] == 'E' && len == 8u) {
         send_line(W25Q_Erase(addr) ? "OK,EXT,E\r\n" : "ERR,EXT_IO\r\n");
         return;
@@ -388,20 +393,44 @@ static void handle_command(const char *s)
         handle_external(s + 4, 0u);
     } else if (strncmp(s, "SCH ", 4u) == 0) {
         handle_external(s + 4, 1u);
+    } else if (strncmp(s, "TSC ", 4u) == 0) {
+        handle_external(s + 4, 2u);
     } else if (strcmp(s, "PING") == 0) {
         send_line("OK,PONG,ClockLink1\r\n");
+    } else if (strncmp(s, "TRACE ", 6u) == 0 && strlen(s) == 14u) {
+        AppTiming samples[APP_TIMING_BATCH];
+        uint32_t cursor, now;
+        char reply[108];
+        if (!read_hex(s + 6u, 8u, &cursor)) { send_line("ERR,TRACE\r\n"); return; }
+        unsigned count = AppTiming_Read(&cursor, &now, samples);
+        unsigned pos = (unsigned)snprintf(reply, sizeof(reply), "OK,TRACE,%08lX,%08lX,",
+                                          (unsigned long)cursor, (unsigned long)now);
+        static const char hex[] = "0123456789ABCDEF";
+        const uint8_t *raw = (const uint8_t *)samples;
+        for (unsigned i = 0; i < count * sizeof(samples[0]); ++i) {
+            reply[pos++] = hex[raw[i] >> 4];
+            reply[pos++] = hex[raw[i] & 15u];
+        }
+        reply[pos++] = '\r'; reply[pos++] = '\n'; reply[pos] = '\0';
+        send_line(reply);
     } else if (strcmp(s, "GET") == 0) {
         send_data();
     } else if (strcmp(s, "STATUS") == 0) {
         send_status();
     } else if (strcmp(s, "INFO") == 0) {
-        char b[256];
+        /* Keep the handshake within the USB-UART bridge's reply window. */
+        char b[180];
         (void)snprintf(b, sizeof(b),
-                       "INFO,FW=" FW_VERSION ",MCU=STM32F103C8,BRIDGE=CH32V203,BAUD=115200,RXDROP=%lu,TXFAIL=%lu,CTL=1,FACE=1,WX=1,WXK=9,FONTS=%u,TONES=%u,BROWSE=1,SCROLL=3,DIALS=3,SCHED=%u,AUDIO=1,DAY=%u,TERM=%u,BURN=%u,COURSE=%u,IAP=1\r\n",
-                       (unsigned long)rx_dropped, (unsigned long)tx_failures, (unsigned)CLOCK_FONT_COUNT,
+                       "INFO,FW=" FW_VERSION ",MCU=STM32F103C8,IAP=1,TRACE=1,NEXT=1,CTL=1,FACE=1,WX=1,WXK=9,FONTS=%u,TONES=%u,BROWSE=1,SCROLL=3,DIALS=3,SCHED=%u,AUDIO=1,DAY=%u,TERM=%u,TERMZ=1,BURN=%u,COURSE=%u\r\n",
+                       (unsigned)CLOCK_FONT_COUNT,
                        (unsigned)BUZZER_TONE_COUNT, (unsigned)AppStore_Available(),
                        (unsigned)AppStore_Available(), (unsigned)AppStore_Available(),
                        (unsigned)AppLocal_Burn(-1), (unsigned)AppLocal_Course(-1));
+        send_line(b);
+    } else if (strcmp(s, "INFO LINK") == 0) {
+        char b[96];
+        (void)snprintf(b, sizeof(b), "INFO,BRIDGE=CH32V203,BAUD=115200,RXDROP=%lu,TXFAIL=%lu\r\n",
+                       (unsigned long)rx_dropped, (unsigned long)tx_failures);
         send_line(b);
     } else if (strcmp(s, "STREAM 1") == 0) {
         streaming = 1;
